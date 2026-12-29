@@ -8,6 +8,14 @@ description: How artel agents communicate with the user: when it is allowed, the
 The user's time is the system's most expensive resource. A request is justified when the question cannot be resolved
 from `goal.md`, `planning/`, `environment.md`, the journal, and common sense, and when the answer changes the work.
 
+## The partner first
+The user's own tasks, notes and what is known about them are kept by the **partner** worker
+(`agents/workers/partner/user/`). Something the user should do, a question that does not block the run, a fact
+about the user: `artel worker send partner "<what, why, by when>"`. The partner checks it, decides by the user's
+limits and tells the user what is theirs to do now, so the user gets one considered message and not one from
+every worker. `artel notify` remains for reports the project's rules ask for, and `artel ask` for a question
+without which the current run cannot continue. A project without the partner uses only those two.
+
 ## Who delivers a request
 `artel notify` and `artel ask` are the same commands in every project; what stands behind them is the project's choice.
 - **File channel `agents/channel/`.** The agent's request goes into the inbox and the answer comes back in the

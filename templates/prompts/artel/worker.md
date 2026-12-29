@@ -72,6 +72,8 @@ artel journal --type T "text"      journal entry (decision, problem, prompt-chan
 artel escalate "text"              escalation to the artel worker
 artel worker send <name> "text"    message to another worker's inbox: to my super for a change of my core prompt
                                     or for a right, to a worker below me as a directive
+artel worker send partner "text"   something for the user's own tasks or notes, or a question that can wait: the
+                                    partner keeps the user's plan and decides what reaches the user
 artel worker inbox [--done ID|all]  my unprocessed messages; mark the processed ones
 artel worker skill <me> <skill>     describe work I repeat as a skill of mine
 artel lock roadmap -- <command>     edit ROADMAP.md under the lock (only with the edit-plan grant)

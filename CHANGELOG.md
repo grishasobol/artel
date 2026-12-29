@@ -34,6 +34,22 @@ what suits its goal and its own tuning, and records the decision with `artel upd
   `task: iteration` and no `prompt`, `artel register --apply`, then remove `skills/super`. Finish with
   `artel worker check`. The user should know that `/super` becomes `/artel`, and that the artel worker no longer
   edits its own core prompt: that file is the user's.
+- The partner: a second worker laid out by `artel init` (`agents/workers/partner/`, `/partner`), a worker together
+  with the user. It keeps the user's own memory in the project (`user/plan.md` with the user's tasks, `user/notes.md`,
+  `user/profile.md`), talks to the user (the Telegram bridge answers as the partner where it exists), checks what
+  the team hands to the user and passes to the team what needs no human; skills `requests` and `review`. It has no
+  schedule: its entry in `config.yaml` has the new `schedule: none` (a unit without a timer) and the new
+  `wake_on_message: true`, so `artel worker send partner …` starts one short run. It holds the rights of the artel
+  worker plus three that `all` does not include and that it uses only on the user's word: `edit-goal` (`goal.md`),
+  `own-core` (its own core prompt and permissions) and `manager-core` (the artel worker's). `artel run` reports in
+  the journal (`goal-changed`) a run of a worker without `edit-goal` during which `goal.md` changed, and keeps in
+  `agents/history/` the text it replaced when it put a worker's guarded files back. Workers are told to send what
+  concerns the user's own tasks to the partner (`artel/channel`, `artel/worker`).
+  In a running project: nothing appears by itself. To have a partner: `artel worker init partner`, copy the
+  `partner` entry from `artel/templates/agents/config.yaml`, `artel register --apply`, `artel worker check`; tell
+  the user that `/partner` is whom they talk to, and move what the manager kept about the user's own tasks into
+  `agents/workers/partner/user/`. With the Telegram bridge, the partner becomes the responder unless
+  `bridge.responder.role` names another worker. A project that does not want it changes nothing.
 - Fixed: `artel run` could end with a traceback when the scope of a short run vanished between two reads.
 
 - Telegram becomes a two-way channel: `artel tg bridge` (new file `bin/artel-tg`, service agent `telegram` in the

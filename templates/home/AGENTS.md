@@ -13,7 +13,8 @@ opencode see it as `AGENTS.md` (symlinks are created by `artel link`).
   `escalations/`, `history/`, and work-management scripts. Its own Git repository.
 - `skills/` contains project skills such as `consilium` (`/consilium [deep] <request>`: a council of models that
   returns one agreed answer), linked into all harnesses. Workers are linked there too: `/<worker> [message]`
-  brings a worker's identity into the session (`/artel` is the manager), `/<worker>-<skill>` is one of its skills.
+  brings a worker's identity into the session (`/artel` is the manager, `/partner` is the user's own worker: it keeps the user's tasks and notes and is the
+  one to talk to), `/<worker>-<skill>` is one of its skills.
 - `src/` contains project code: submodules and host-mounted directories. All project work happens here; commits
   to project repositories are made only from here.
 - `artel/` is the artel system (submodule, kept at a release of its origin by `artel update`): charter

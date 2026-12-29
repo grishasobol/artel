@@ -206,7 +206,7 @@ leave them.
    `templates/prompts/artel/environment.md`.
 3. **config.yaml.** In `agents/config.yaml`: `channel.quiet_hours`, Telegram (`dedicated_bot`, the `telegram`
    bridge service and its responder, step 5), `harness`/`model` for `artel`
-   (choose from those logged in; default to claude opus) and for `concierge` (the concierge requires Claude; if
+   and `partner` (choose from those logged in; default to claude opus) and for `concierge` (the concierge requires Claude; if
    Claude is unavailable, disable it with `enabled: false`). Do not touch the schedule or workers: that is
    the artel worker's job.
 4. **Commit.** `incus exec artel-<name> -- sudo -iu artel artel commit -m "installation"`.
@@ -311,6 +311,15 @@ worker and the other workers work, during the installation or at any time later:
 by writing the decision into `goal.md`. Such a decision outranks the artel worker's core prompt and the prompt library, and
 artel updates do not revert it; an update can also be switched off or pinned (`artel.update` in
 `agents/config.yaml`).
+
+**The partner.** The second worker laid out at installation (`agents/workers/partner/`, `/partner`). It is a
+worker together with the user: it keeps the user's own memory in the project (their tasks in `user/plan.md`,
+their notes and decisions, what is known about them), talks to the user (it answers in the Telegram bridge by
+default), checks what the team hands to the user and passes to the team what needs no human. It has no schedule
+unless the user decides so: the user starts it, and a message of a worker to its inbox starts one short run. It
+holds the rights of the artel worker and, alone and only on the user's word, changes `goal.md` and the core
+prompts and permissions of itself and of the artel worker. At the hand-over tell the user: `/partner` is whom
+they talk to, `/artel` is the manager.
 
 **What it does not do.** It does not edit `goal.md` or its own core prompt and permissions: those are the user's. It does not raise quota thresholds
 above those set by the user. It does not bypass subscription limits. It does not disable the communication channel.

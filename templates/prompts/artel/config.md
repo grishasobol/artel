@@ -79,6 +79,8 @@ The key is the agent name (Latin letters; it is also the name of `workers/<name>
 | `prepare` | — | command before queueing: code 0 means work (stdout → `{{PREPARE}}`), code 3 means no work, anything else is an error |
 | `prepare_timeout` | `10m` | prepare script limit |
 | `prompt` | assembled from the worker and the task | initial prompt with substitutions; usually not needed |
+| `schedule: none` | — | on demand: the run gets a unit and no timer; started by hand (`artel run <agent>`), by a message when `wake_on_message` is set, or by a script |
+| `wake_on_message` | `false` | `artel worker send <agent> …` starts one run of this entry (its `task`); the partner is configured this way |
 | `run_as` | — | a permission applied by the worker's super: the run belongs to this unix user (`sudo -n -u`, only `ARTEL_*` and the entry's `env` cross over); its home, harness login and file rights are prepared beforehand |
 | `session` | `fresh` | `continue` continues the previous harness session (ID stored in `state/sessions.json`) |
 | `cwd` | slot `dir` or user project directory | working directory |

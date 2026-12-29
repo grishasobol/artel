@@ -40,6 +40,10 @@ to the user through a channel. The user becomes a rare but important participant
 - **Artel worker.** The worker `artel` (`/artel`), formerly called the super agent: the manager. Its goal is
   `goal.md` and its super is the user. It schedules the runs of workers, of one-off agents, of scripts and of
   itself, creates workers and tunes their core prompts, permissions and skills.
+- **Partner.** The worker `partner` (`/partner`): a worker together with the user. It keeps the user's own
+  memory in the project (tasks, notes, what is known about them), talks to the user, checks what the team hands
+  to them, and on the user's word may change `goal.md` and the core prompts of itself and of the artel worker.
+  It has no schedule: the user starts it, and a message of a worker to its inbox starts a short run.
 - **Concierge session.** A permanent Claude Code session in remote-control mode inside the container: the
   channel between the agents and the user.
 - **Telegram bridge.** Optional service (`artel tg bridge`): the only reader of the project's bot. The user
@@ -105,6 +109,8 @@ templates/skills/                     the consilium skill that artel init puts i
                                       consilium/consilium.py is the driver of a consilium
 templates/workers/artel/              the artel worker: identity, core prompt, permissions and its skills setup,
                                       iteration and update (artel init)
+templates/workers/partner/            the partner: identity, core prompt, permissions, the user's memory
+                                      (user/plan.md, notes.md, profile.md) and its skills requests and review
 templates/worker/                     the files of a new worker and of a new skill (artel worker init, artel
                                       worker skill)
 templates/prompts/                    the prompt library for the artel worker (artel/, roles/, harness/,
