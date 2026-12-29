@@ -18,7 +18,8 @@ Commands:
   quota      quota snapshot (cache under 10 min old, --fresh to poll): claude, agy, codex via app-server, opencode by provider
   notify     message the user without waiting for a reply
   ask        ask the user and wait for a reply (exit code: 0 reply, 3 rejection, 124 timeout, 125 quiet hours)
-  channel    concierge session file channel: watch | pending | show | reply | archive | alive
+  channel    file channel of the concierge session and the Telegram bridge: watch | pending | show | reply | archive | alive
+  tg         Telegram bridge: bridge (the service) | send | sessions | show N | inbox | restart
   journal    add an entry to agents/journal.md
   team       agent spheres: init <name> (create team/<name>/ and a prompt) | status [--since] (STATE and new SUMMARY entries)
   summary    add: add a run entry to team/<agent>/SUMMARY.md
@@ -63,6 +64,7 @@ from pathlib import Path
 
 EXIT_OK, EXIT_ERR, EXIT_CFG, EXIT_REJECTED, EXIT_TIMEOUT, EXIT_QUIET = 0, 1, 2, 3, 124, 125
 ALIVE_TTL_SEC = 900          # concierge is alive if concierge.alive is newer than this
+BRIDGE_TTL_SEC = 120         # the Telegram bridge is alive if bridge.alive is newer than this (it touches it every 30 s)
 DEFAULT_ASK_TIMEOUT = 300    # seconds to wait for a reply when --timeout is not set
 
 
@@ -1188,6 +1190,18 @@ def concierge_alive(ad: Path, s: dict) -> bool:
     return f.exists() and (time.time() - f.stat().st_mtime) < ALIVE_TTL_SEC
 
 
+def bridge_alive(ad: Path) -> bool:
+    """The Telegram bridge (`artel tg bridge`) is running: it alone reads the bot, delivers the file channel to
+    Telegram and writes the user's replies back."""
+    f = ad / "channel" / "bridge.alive"
+    return f.exists() and (time.time() - f.stat().st_mtime) < BRIDGE_TTL_SEC
+
+
+def channel_reader(ad: Path, s: dict) -> str | None:
+    """Who reads the file channel now: 'bridge', 'concierge' or None."""
+    return "bridge" if bridge_alive(ad) else "concierge" if concierge_alive(ad, s) else None
+
+
 def new_id() -> str:
     return now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
 
@@ -1211,10 +1225,14 @@ def route(ad: Path, s: dict, via: str | None, kind: str) -> str:
     token, chat = tg_creds(s)
     tg_ok = bool(token and chat)
     dedicated = bool(cget(s, "channel.telegram.dedicated_bot", False))
-    alive = concierge_alive(ad, s)
+    alive = channel_reader(ad, s) is not None
     if via == "claude":
         return "claude"
     if via == "telegram":
+        if bridge_alive(ad):
+            # Only the bridge reads the bot: a second getUpdates reader would steal its updates, and a direct
+            # message would stay outside the bridge's sessions. The file channel reaches the same chat through it.
+            return "claude"
         if not tg_ok:
             die("telegram is not configured: ARTEL_TG_TOKEN and ARTEL_TG_CHAT_ID are required (see channel.telegram.env_file)", EXIT_CFG)
         if kind == "request" and not dedicated:
@@ -1228,7 +1246,7 @@ def route(ad: Path, s: dict, via: str | None, kind: str) -> str:
         return "telegram"
     if kind == "message":
         return "claude"  # goes into inbox; concierge delivers it when it wakes up
-    die("no channel for the question: concierge is not answering, and telegram is not configured or dedicated", EXIT_CFG)
+    die("no channel for the question: neither the concierge nor the Telegram bridge is running, and telegram is not configured or dedicated", EXIT_CFG)
     raise SystemExit
 
 
@@ -1236,7 +1254,8 @@ def route(ad: Path, s: dict, via: str | None, kind: str) -> str:
 
 def send_user_message(ad: Path, s: dict, agent: str, title: str, text: str, urgent: bool = False,
                       via: str | None = None) -> str:
-    """Message the user through the channel selected by route(): the concierge inbox or telegram. Return a status string."""
+    """Message the user through the channel selected by route(): the file channel (read by the concierge session or
+    the Telegram bridge) or telegram directly. Return a status string."""
     project = project_name(ad, s)
     quiet = in_quiet_hours(s) and not urgent
     ch = route(ad, s, via, "message")
@@ -1247,8 +1266,9 @@ def send_user_message(ad: Path, s: dict, agent: str, title: str, text: str, urge
         meta = {"id": rid, "type": "message", "agent": agent, "project": project, "created": iso(),
                 "urgent": str(bool(urgent)).lower(), "title": title}
         atomic_write(inbox / f"{rid}.md", render_front(meta, strip_html(body)))
-        state = "concierge session alive" if concierge_alive(ad, s) else "concierge not answering; will deliver later"
-        status = f"{rid}: queued on the claude channel ({state})"
+        state = {"bridge": "the Telegram bridge delivers it", "concierge": "concierge session alive",
+                 None: "nobody is reading the channel; will deliver later"}[channel_reader(ad, s)]
+        status = f"{rid}: queued on the file channel ({state})"
     else:
         token, chat = tg_creds(s)
         tg_send(token, chat, body, silent=quiet)
@@ -1377,7 +1397,8 @@ def cmd_ask(a) -> None:
                 "deadline": iso(deadline), "urgent": str(bool(a.urgent)).lower(), "title": title,
                 "options": a.options or "", "default": a.default or ""}
         atomic_write(inbox / f"{rid}.md", render_front(meta, strip_html(body)))
-        print(f"artel: question {rid} passed to the concierge session; waiting until {deadline.strftime('%H:%M')}", file=sys.stderr)
+        reader = "the Telegram bridge" if bridge_alive(ad) else "the concierge session"
+        print(f"artel: question {rid} passed to {reader}; waiting until {deadline.strftime('%H:%M')}", file=sys.stderr)
         out = outbox / f"{rid}.md"
         while now() < deadline:
             if out.exists():
@@ -1388,7 +1409,7 @@ def cmd_ask(a) -> None:
                 print(answer.strip())
                 sys.exit(EXIT_REJECTED if status == "rejected" else EXIT_OK)
             time.sleep(3)
-        journal_write(ad, agent, "user-timeout", f"{rid} · no reply by {deadline.strftime('%H:%M')}; concierge will record a late reply")
+        journal_write(ad, agent, "user-timeout", f"{rid} · no reply by {deadline.strftime('%H:%M')}; a late reply will be recorded in the journal")
         print("artel: no reply (timeout)", file=sys.stderr)
         sys.exit(EXIT_TIMEOUT)
     token, chat = tg_creds(s)
@@ -1504,6 +1525,14 @@ def cmd_channel(a) -> None:
         print(f"{a.id}: archived")
         return
     die(f"unknown channel subcommand {a.sub}")
+
+
+def cmd_tg(a) -> None:
+    """The Telegram bridge and its command line live in bin/artel-tg: become that program."""
+    script = Path(__file__).resolve().with_name("artel-tg")
+    if not script.exists():
+        die(f"{script} not found", EXIT_CFG)
+    os.execv(sys.executable, [sys.executable, str(script), *a.args])
 
 
 # ───────────────────────── commands: journal, notes, locks ─────────────────────────
@@ -4140,6 +4169,8 @@ def unit_base(project: str, agent: str, task: str | None = None) -> str:
 def render_units(ad: Path, slots: dict, project: str, name: str, a_def: dict) -> dict[str, str]:
     kind = str(a_def.get("kind") or "scheduled")
     base = unit_base(project, name)
+    # a service that must finish work on SIGTERM names its own stop time (the Telegram bridge waits for a long poll)
+    stop_sec = parse_duration(str(a_def.get("stop_timeout") or "20s"))
     artel_bin = Path(__file__).resolve()   # absolute path in ARTEL_HOME/bin: units do not depend on PATH
     workdir = expand(a_def.get("cwd") or ad.parent)
     env_lines = "".join(f'Environment="{k}={v}"\n' for k, v in (a_def.get("env") or {}).items())
@@ -4162,7 +4193,7 @@ ExecStop=/usr/bin/tmux -L {base} kill-server
 Restart=on-failure
 RestartSec=15
 TimeoutStartSec=60
-TimeoutStopSec=20
+TimeoutStopSec={stop_sec}
 
 [Install]
 WantedBy=default.target
@@ -4593,6 +4624,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--by", help="who is replying (default concierge)")
     sp.set_defaults(fn=cmd_channel)
 
+    sp = sub.add_parser("tg", help="Telegram bridge: bridge | send | sessions | show | inbox | restart", add_help=False)
+    sp.add_argument("args", nargs=argparse.REMAINDER)
+    sp.set_defaults(fn=cmd_tg)
+
     sp = sub.add_parser("journal", help="journal entry")
     sp.add_argument("text", nargs="?")
     sp.add_argument("--agent")
@@ -4736,6 +4771,8 @@ def summary_argv(argv: list[str]) -> list[str]:
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["tg"]:   # every argument, --help included, belongs to bin/artel-tg
+        cmd_tg(argparse.Namespace(args=sys.argv[2:]))
     p = build_parser()
     a = p.parse_args(summary_argv(sys.argv[1:]))
     if not getattr(a, "fn", None):

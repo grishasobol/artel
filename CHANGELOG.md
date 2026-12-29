@@ -7,6 +7,23 @@ what suits its goal and its own tuning, and records the decision with `artel upd
 
 ## Unreleased
 
+- Telegram becomes a two-way channel: `artel tg bridge` (new file `bin/artel-tg`, service agent `telegram` in the
+  config template) alone reads the project's bot. A message of the user starts a responder, a harness process
+  with an agent identity (the super agent's by default), and its answer goes back; sessions are reply chains with
+  a resumed model session; the first words of a session choose the model and effort; attachments are saved for
+  the responder; a subscription limit is reported to the user with the quota windows. `artel notify` and
+  `artel ask` are delivered through the bridge while it runs (`--via telegram` included), and the user's reply
+  returns to the waiting agent. New commands `artel tg send | sessions | show | inbox | restart`, new prompt
+  module `artel/telegram` (format of a message the user reads in Telegram), new `stop_timeout` of a service
+  agent, `docs/telegram.md`. Before this, nothing read what the user wrote to the bot outside the minutes an
+  `artel ask` was waiting.
+  In a running project: nothing changes until the project enables it. If Telegram is the user's channel, copy the
+  `telegram` agent and the commented `bridge:` block from `artel/templates/agents/config.yaml` into
+  `agents/config.yaml`, set `dedicated_bot: true` and `enabled: true`, run `artel register --apply`, and check
+  `agents/state/logs/telegram-bridge.log` for `poll-result`; add `channel/tg/` to `agents/.gitignore`; consider
+  the module `artel/telegram` for identities of agents that write to the user. The user's language of the
+  bridge's own notices is set in `bridge.strings`.
+
 ## v0.1.0 · 2026-11-13
 
 - First tagged release: from here on `artel/` in a user project sits at a release (a tag `vMAJOR.MINOR.PATCH`) and

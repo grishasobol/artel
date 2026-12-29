@@ -15,6 +15,9 @@ what a developer needs and cannot derive from them.
 - `bin/artel` · the whole CLI in one python3 file (stdlib + PyYAML, imported lazily). One `cmd_<name>`
   function per subcommand; the parser is built at the bottom of the file; the module docstring is the text of
   `artel help` and must list every subcommand.
+- `bin/artel-tg` · the Telegram bridge and its commands (`artel tg …`), one python3 file, stdlib only. It loads
+  `bin/artel` as a module for the configuration and the agent environment, and calls it as a command for the
+  journal and channel replies. Texts the user reads are in `DEFAULT_STRINGS`; `docs/telegram.md` describes it.
 - `install/` · bash for the Incus host (`provision-base.sh`, `artel-up.sh`, `auth-transfer.sh`) and for the
   inside of the container (`install/inside/`, `apply-auth.sh`). Every script starts with a usage comment;
   `artel-up.sh` prints it with `sed -n 2,18p`, so keep that line range in sync when editing its header.
@@ -54,13 +57,14 @@ what a developer needs and cannot derive from them.
 ## Checks
 Run on any machine (macOS is fine) before every commit:
 ```
-python3 -m py_compile bin/artel
+python3 -m py_compile bin/artel bin/artel-tg
 bash -n install/*.sh install/inside/*.sh
 bin/artel help >/dev/null
 git ls-files | xargs grep -lE "[А-Яа-яЁё]"      # expect: README.md only
 bash tests/telemetry-smoke.sh                   # run records: `artel run` with saved harness logs and a stub
 bash tests/consilium-smoke.sh                   # consilium driver with mock participants
 bash tests/update-smoke.sh                      # artel update against a local origin with release tags
+bash tests/telegram-smoke.sh                    # the Telegram bridge against a fake Bot API and stub harnesses
 ```
 The smoke tests need only python3 and git and spend no quota; where PyYAML is missing, `tests/lib-no-pyyaml/` stands in
 for it (the test config is JSON).

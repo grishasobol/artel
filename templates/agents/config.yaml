@@ -23,6 +23,16 @@ artel:
     telegram:
       env_file: ~/.config/artel/{{PROJECT}}.telegram.env   # lines ARTEL_TG_TOKEN=... and ARTEL_TG_CHAT_ID=...
       dedicated_bot: false    # true if artel alone reads this bot's incoming getUpdates; otherwise ask via Telegram is unavailable
+      # bridge:               # settings of the Telegram bridge (agents.telegram below); every key is optional
+      #   responder: { harness: claude, model: opus, effort: high, role: super }   # who answers a new session; role = an agent's identity
+      #   timeout: 20m        # one responder run
+      #   models: { gpt: codex/gpt-6.1-sol, haiku: null }   # words that choose a model in the first message; null removes a default
+      #   commands: [opus, sonnet, gpt]                       # model words shown in the bot menu
+      #   roles: { tutor: { identity: skills/tutor/SKILL.md, who: "the user's tutor" } }   # identity file of a role that is not skills/<role> or agents/agent-<role>.md
+      #   strings: { footer: "— session #{number}" }          # texts the user reads (keys: DEFAULT_STRINGS in artel/bin/artel-tg), e.g. in the user's language
+      #   claude_args: []     # extra flags of the claude responder
+      #   mcp_config: []      # MCP servers of the claude responder (none by default)
+      #   env: {}             # extra environment of the responder
 
 slots:
   # A slot is reserved for the agent's working time, not for the window: as soon as the agent exits (after
@@ -70,6 +80,16 @@ agents:
     prompt: "Start concierge duty according to the system prompt."
     env:
       CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400000"
+
+  # Telegram bridge: a long-running service, the only reader of the project's bot. The user writes to the bot and a
+  # responder (bridge.responder above) answers; sessions are reply chains; `artel notify` and `artel ask` are delivered
+  # through it and the user's replies come back. Enable it when Telegram is the user's channel (set dedicated_bot: true
+  # and, if Telegram is the only channel, concierge.enabled: false). Commands: artel tg --help; details: artel/docs/telegram.md.
+  telegram:
+    enabled: false
+    kind: service
+    cmd: "artel tg bridge"
+    stop_timeout: 75s         # a stop waits for the current long poll and for the responder to be terminated
 
   # Example worker agent with several tasks (the installer replaces it with real agents).
   # No run prompt is set, so `artel run` builds it: “You are agent builder … Your identity is
