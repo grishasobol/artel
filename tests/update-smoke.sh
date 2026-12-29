@@ -66,7 +66,7 @@ ok "an origin without release tags: the clone stays on its default branch"
 config '"release"'
 printf '%s\n' "---" "name: builder" "sources: [artel/worker, roles/developer]" "artel: $(git -C "$P/artel" rev-parse --short HEAD)" \
   "compiled: 2026-01-02" "---" "You build." > "$AD/agent-builder.md"
-SKILL_BEFORE=$(cat "$P/skills/super/SKILL.md")
+SKILL_BEFORE=$(cat "$P/skills/consilium/SKILL.md")
 
 # 3 · nothing new: main being ahead of the release is not an update for a project that follows releases
 OUT=$(A update)
@@ -76,8 +76,8 @@ ok "check: a project on the latest release is up to date although origin/main is
 
 # 4 · a new release is reported and changes nothing
 echo "Extra worker rule." >> "$O/templates/prompts/artel/worker.md"
-echo "Extra super rule." >> "$O/templates/skills/super/SKILL.md"
-release v0.2.0 "Worker protocol and the super skill gained a rule SECOND-MARK."
+echo "Extra consilium rule." >> "$O/templates/skills/consilium/SKILL.md"
+release v0.2.0 "Worker protocol and the consilium skill gained a rule SECOND-MARK."
 OUT=$(A update)
 has "$OUT" "update available: v0.2.0" "check with a new release"
 [ "$(at)" = "$(tagc v0.1.0)" ] || fail "a check must not move artel/"
@@ -91,10 +91,10 @@ has "$OUT" "v0.1.0" "report header"; has "$OUT" "-> v0.2.0" "report header"; has
 has "$OUT" "SECOND-MARK" "release notes of the new release"
 hasnt "$OUT" "FIRST-MARK" "release notes of the release already installed"
 has "$OUT" "prompt library: artel/worker (+1 -0)" "changed module"
-has "$OUT" "skill templates: templates/skills/super/SKILL.md (+1 -0)" "changed skill template"
+has "$OUT" "skill templates: templates/skills/consilium/SKILL.md (+1 -0)" "changed skill template"
 has "$OUT" "builder: compiled at" "identity whose source changed"; has "$OUT" "changed: artel/worker" "identity whose source changed"
-has "$OUT" "super/SKILL.md: untouched copy of an old template; will be updated" "skill copy that differs from the template"
-[ "$(cat "$P/skills/super/SKILL.md")" = "$SKILL_BEFORE" ] || fail "apply must not touch skills/"
+has "$OUT" "consilium/SKILL.md: untouched copy of an old template; will be updated" "skill copy that differs from the template"
+[ "$(cat "$P/skills/consilium/SKILL.md")" = "$SKILL_BEFORE" ] || fail "apply must not touch skills/"
 [ "$(state "d['review']")" = pending ] || fail "the review is pending after apply"
 has "$(cat "$AD/journal.md")" "artel-update" "journal entry"
 ok "apply: artel/ at v0.2.0, report with release notes, changed module, stale identity and skill copy; skills/ and agents/ untouched"

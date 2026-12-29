@@ -25,7 +25,7 @@ Without `--via`, the script takes the file channel when a reader is alive, other
 a question the exit code is 2 (configuration error). Explicitly: `--via claude|telegram`.
 
 With the bridge the user can also write first: a message that is not a reply opens a session with a responder, a
-harness process with an agent identity (by default the super agent's), so the user's words do not wait for a
+harness process with an agent identity (by default the artel worker's), so the user's words do not wait for a
 timer run. What the user decided there is in the journal and in that agent's files; the exchange itself is read
 with `artel tg sessions` and `artel tg show N`. The format of anything the user reads in Telegram: module
 `artel/telegram`.
@@ -61,17 +61,17 @@ with `artel tg sessions` and `artel tg show N`. The format of anything the user 
 Length: short enough to read on a phone in 20 seconds. Put details in your SUMMARY entry and link to it.
 
 ## Who may do what
-- Worker agents: `notify` is always allowed, but do not spam (at most one report per run, usually none). `ask` is
+- Workers: `notify` is always allowed, but do not spam (at most one report per run, usually none). `ask` is
   allowed only if the agent identity permits it, the question blocks work right now, and the run cannot finish with a
   status mark.
-- Super agent: reports according to the mode in `goal.md`, questions in batches.
+- Artel worker: reports according to the mode in `goal.md`, questions in batches.
 - Concierge session: responsible for delivery and format; it does not ask agents questions itself.
 
 ## What not to do
 - Do not ask what is already stated in `goal.md`. Do not ask permission for routine work.
 - Do not ask a question and leave silently: `ask` waits itself and exits with a code.
 - Do not repeat the same question more than once a day. If there is no answer, that is also an answer: act according
-  to `--default` and leave the question for the super agent in your `STATE.md`.
+  to `--default` and leave the question for the artel worker in your `STATE.md`.
 - During quiet hours, `ask` without `--urgent` is not made (code 125), while `notify` is delivered quietly (Telegram
   without sound, directly or through the bridge; to the concierge's inbox). Do not ask during quiet hours without `--urgent` unless it is urgent by
   the criteria in `goal.md`.

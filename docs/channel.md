@@ -20,7 +20,7 @@ ISO), `urgent` (true|false), `title`, `options`, `default`. Outbox frontmatter: 
 Request lifecycle: the agent writes to inbox and waits for outbox until `deadline` → the concierge replies
 (`artel channel reply`) → the agent reads it and moves the pair to archive. If the agent does not wait that long,
 the inbox remains; the concierge's late reply goes to archive and to `journal.md` (`channel-answered`), the agent
-does not see it, and the super agent will read it in the journal.
+does not see it, and the artel worker will read it in the journal.
 Messages (`message`) are closed by the concierge with status `delivered`; the pair immediately goes to archive.
 
 The bridge follows the same protocol with `by: user` for an answer and `by: telegram` for a delivered message. It

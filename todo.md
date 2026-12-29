@@ -713,6 +713,9 @@ Success criteria:
 - A user message to the project's bot is answered by an agent process, and `artel ask` receives the user's
   reply through the same bot, with one reader of the bot.
 - Offline tests cover the bridge without Telegram and without a harness.
+- A worker is a directory with a core prompt and permissions its super wrote, a self prompt, memory and skills;
+  a run cannot change what its super wrote; every harness sees the worker and its skills by name; a project of
+  the earlier layout runs unchanged and can move one agent at a time.
 Steps:
 - [x] 15-01 · lead · Telegram bridge `bin/artel-tg` (`artel tg bridge | send | sessions | show | inbox |
       restart`): sessions as reply chains, a responder with an agent identity on claude, codex or agy, model
@@ -732,6 +735,29 @@ Steps:
       channel command refused it and the update was redelivered forever. Fixed, with a test.
       Left out of the port on purpose: responder login through a claude.ai session with account connectors and
       a browser extension, per-role tutors, a session profile for sessions older than profiles.
+- [x] 15-04 · lead · Workers: `agents/workers/<name>/` (`SKILL.md`, `core.md`, `permissions.md`, `self.md`, memory,
+      `inbox/`, `skills/`), the tree of supers, grants, messages between workers, harness links `<worker>` and
+      `<worker>-<skill>`, the guard of the super's files in `artel run`, `run_as`, adoption of the earlier layout;
+      the super agent renamed the artel worker with `goal.md` as its goal and its skill text split into a core
+      prompt and the skills `setup`, `iteration`, `update`; charter, `artel/worker`, `artel/team-design`,
+      `artel/plan`, `artel/config`, README, `docs/install.md` and the installer skill in these terms.
+      Evidence: `bash tests/worker-smoke.sh` → `all 8 checks passed`, eight runs in a row (init layout and links,
+      worker init and skill, run prompt, hierarchy and grants, inbox, guard, show, earlier layout and adoption).
+      Mock project with the real config template (`artel init --force`): `artel worker list` prints `- artel ·
+      claude opus · grants: all · start 14.2 KB · skills: iteration, setup, update`, `artel run artel --dry-run`
+      prints the prompt “You are worker artel … do your skill “iteration” (agents/workers/artel/skills/iteration/
+      SKILL.md)”, `artel register` lists `artel: slot main · task iteration`, `.claude/skills/` holds `artel`,
+      `artel-iteration`, `artel-setup`, `artel-update` as links into `agents/workers/artel/`.
+      Found by the new test: `artel run` ended with a traceback about once in five short runs, because the cgroup
+      of a finished scope was looked up twice and vanished in between (present since the scope was introduced);
+      fixed by one lookup.
+      Not checked: `run_as` on a host where `sudo -n -u` works (the code path only wraps the command), and a
+      live run of a worker in a container.
+- [ ] 15-05 · lead · A live project moved from the earlier layout with `artel worker init --adopt`, and a week
+      of runs of the artel worker on the split text (core prompt and three skills): does an iteration still do
+      everything the single skill did.
+- [ ] 15-06 · worker · The role and harness modules say "worker" for an executor process (55 places); a note at
+      the top of `roles/leader` and `artel/delegation` separates the terms for now. Rename to "executor".
 - [ ] 15-02 · lead · The bridge against a live bot in a container: a user message answered, `artel ask` answered
       by a Telegram reply, a restart with `artel tg restart`, a stop within `stop_timeout`. Closes 03-01.
 - [ ] 15-03 · lead · An opencode responder (the bridge runs claude, codex and agy only).
