@@ -239,11 +239,14 @@ def team_dir(ad: Path) -> Path:
 # ───────────────────────── workers ─────────────────────────
 # A worker is an agent whose goal and memory outlive one session, harness or model: a directory agents/workers/<name>/
 # with its identity (SKILL.md), core prompt and permissions (written by its super), self prompt, memory and skills.
+# Two workers are laid out by `artel init`: the artel worker (the manager) and the partner (the user's own worker).
 MANAGER = "artel"                     # the manager worker; its super is the user
 MANAGER_NAMES = (MANAGER, "super")    # "super" is the manager in a project laid out before workers
 WORKER_GUARDED = ("SKILL.md", "core.md", "permissions.md")   # written by the worker's super, never by the worker
 WORKER_START = ("SKILL.md", "core.md", "permissions.md", "self.md", "STATE.md", "PLAN.md")   # read at every start
 WORKER_LIMITS_KB = {"core.md": 30, "self.md": 4, "STATE.md": 20, "PLAN.md": 25}   # artel.workers.limits_kb overrides
+# Rights `all` does not include: each is named in the grants of the one worker that holds it (by default the partner).
+EXCLUSIVE_GRANTS = ("own-core", "edit-goal", "manager-core")
 
 
 def is_manager(name: str) -> bool:
@@ -284,8 +287,11 @@ def worker_holds(ad: Path, name: str, grant: str) -> bool:
     """The user holds everything; a worker holds what its permissions.md grants."""
     if name == "user":
         return True
-    grants = worker_meta(ad, name)["grants"]
-    return grant in grants or "all" in grants
+    return grants_hold(worker_meta(ad, name)["grants"], grant)
+
+
+def grants_hold(grants: list[str], grant: str) -> bool:
+    return grant in grants or ("all" in grants and grant not in EXCLUSIVE_GRANTS)
 
 
 def worker_skills(ad: Path, name: str) -> list[str]:
@@ -1111,7 +1117,7 @@ def cmd_init(a) -> None:
                  "  artel command not in PATH yet: open a new shell (PATH line added to ~/.profile and ~/.bashrc)\n" if path_lines else
                  f"  artel command not in PATH: export PATH={sh / 'bin'}:$PATH\n")
     print(f"\nDone: {root}\n  goal.md       project goal (written by the user with the installer)\n  agents/       plans, journal, config, prompts (its own git)\n"
-          f"  agents/workers/  workers: the artel worker (/artel) manages the rest; each is a skill in every harness\n"
+          f"  agents/workers/  workers: the artel worker (/artel) manages the rest, the partner (/partner) is the user's own; each is a skill in every harness\n"
           f"  skills/       project skills such as consilium (/consilium), linked into every harness (artel link updates links)\n  artel/        artel system (submodule at a release of its origin; artel update); prompt library templates/prompts (artel prompts)\n"
           f"  src/          project repositories (submodules or mounts)\n" + path_hint)
 
@@ -1154,7 +1160,8 @@ def cmd_cheatsheet(a) -> None:
         ("enter", enter, "shell inside (append a command to run it)"),
         ("status", "artel env · artel quota · cat agents/planning/STATE.md", "environment, quotas, position"),
         ("schedule", "artel schedule · systemctl --user list-timers 'artel-*'", "slots, agents, next runs"),
-        ("talk", "claude, then /artel [message]", "live session with the artel worker; /<worker> for any other"),
+        ("talk", "claude, then /partner [message]", "your own worker: your tasks, notes, anything about the project"),
+        ("manage", "claude, then /artel [message]", "live session with the artel worker; /<worker> for any other"),
         ("run now", "artel run artel · artel run <worker> [--task <t>]", "outside the schedule; --dry-run"),
         ("workers", "artel worker list · artel worker show <name>", "who exists, under whom, with which rights"),
         ("logs", f"journalctl --user -u '{c}-*' -f · agents/state/logs/", "units; one file per run"),
@@ -1807,8 +1814,8 @@ def cmd_worker(a) -> None:
                     break
                 seen.add(cur)
                 cur = metas[cur]["super"]
-            if sup in metas and "all" not in metas[sup]["grants"]:
-                extra = [g for g in metas[n]["grants"] if g not in metas[sup]["grants"]]
+            if sup in metas:
+                extra = [g for g in metas[n]["grants"] if not grants_hold(metas[sup]["grants"], g)]
                 if extra:
                     problems.append(f"{n}: holds {', '.join(extra)}, which its super {sup} does not hold: a worker grants no more than it has")
             if metas[n]["goal"] and not (root / metas[n]["goal"]).is_file():
@@ -1851,6 +1858,22 @@ def cmd_worker(a) -> None:
         os.chmod(path, 0o644)
         journal_write(ad, me, "worker-message", f"to {to}: {text.strip().splitlines()[0][:160]} ({path.relative_to(ad)})")
         print(path.relative_to(ad))
+        data, _ = load_cfg(ad)
+        entry = (data.get("agents") or {}).get(to) or {}
+        if entry.get("wake_on_message") and entry.get("enabled") is not False and not a.no_wake:
+            # The recipient asked to be started by a message (the partner): one run for whatever the inbox holds.
+            # A unit that is already running takes the new message with it or is started again by the next one.
+            task = entry.get("wake_task") or entry.get("task")
+            unit = unit_base(project_name(ad, s), to, str(task) if task and entry.get("tasks") else None) + ".service"
+            rc, so, _ = run_bin(["systemctl", "--user", "show", unit, "-p", "LoadState"], timeout=15) if shutil.which("systemctl") else (1, "", "")
+            if rc == 0 and "LoadState=loaded" in so:
+                run_bin(["systemctl", "--user", "start", "--no-block", unit], timeout=15)
+                print(f"started {unit}")
+            else:
+                cmd = [sys.executable, str(Path(__file__).resolve()), "run", to] + (["--task", str(task)] if task and entry.get("tasks") else [])
+                subprocess.Popen(cmd, cwd=str(root), env={**os.environ, "ARTEL_AD": str(ad)}, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                print(f"started artel run {to} (no registered unit)")
         return
     if a.sub == "inbox":
         who = a.name or me
@@ -3336,7 +3359,8 @@ def worker_guard_read(ad: Path, name: str) -> dict:
 
 
 def worker_guard_restore(ad: Path, name: str, before: dict) -> list[str]:
-    """Put back what the run changed in the guarded files → names of the restored files."""
+    """Put back what changed in the guarded files during the run → names of the restored files. The changed text is
+    kept in agents/history/: the author may have been the worker's super editing while the worker ran."""
     d = worker_dir(ad, name)
     restored = []
     for f, content in before.items():
@@ -3344,6 +3368,10 @@ def worker_guard_restore(ad: Path, name: str, before: dict) -> list[str]:
         now_content = path.read_bytes() if path.is_file() else None
         if now_content == content:
             continue
+        if now_content is not None:
+            kept = ad / "history" / f"workers__{name}__{f}.rejected.{stamp()}"
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_bytes(now_content)
         if content is None:
             path.unlink()
         else:
@@ -4256,6 +4284,9 @@ def cmd_run(a) -> None:
 
     marks_before = plan_marks(ad, name)
     guarded = worker_guard_read(ad, name)
+    goal_before = None   # goal.md is the user's: a run without the grant that changes it is reported, never reverted
+    if worker_dir(ad, name).is_dir() and not worker_holds(ad, name, "edit-goal"):
+        goal_before = (ad.parent / "goal.md").read_bytes() if (ad.parent / "goal.md").is_file() else b""
     logs = state_dir(ad) / "logs" / name
     logs.mkdir(parents=True, exist_ok=True)
     logfile = logs / (f"{dt.datetime.now():%Y-%m-%d_%H-%M-%S}" + (f"_{task}" if task else "") + ".log")
@@ -4354,9 +4385,16 @@ def cmd_run(a) -> None:
             alert_run_failure(ad, s, name, a_def, harness, outcome, f"code {rc} after {dur_min:.0f}m", logfile, streak)
     restored = worker_guard_restore(ad, name, guarded)
     if restored:
-        journal_write(ad, name, "core-restored", f"the run changed {', '.join(restored)} in agents/workers/{name}/: these are "
-                      f"written by the worker's super ({worker_meta(ad, name)['super']}), so the text from before the run was put "
-                      f"back. A change is asked for with `artel worker send`. Log: {logfile}")
+        journal_write(ad, name, "core-restored", f"{', '.join(restored)} in agents/workers/{name}/ changed during the worker's own "
+                      f"run: these are written by the worker's super ({worker_meta(ad, name)['super']}), so the text from before "
+                      f"the run was put back and the changed text is kept in agents/history/workers__{name}__*.rejected.*. The "
+                      f"worker asks for a change with `artel worker send`; a super that edited while the worker ran applies its "
+                      f"edit again. Log: {logfile}")
+    goal_file = ad.parent / "goal.md"
+    if goal_before is not None and (goal_file.read_bytes() if goal_file.is_file() else b"") != goal_before:
+        journal_write(ad, name, "goal-changed", f"goal.md changed during the run of {name}, which holds no `edit-goal` grant. Only "
+                      f"the user changes the goal (the partner writes it on the user's word): if the user did not edit it, restore "
+                      f"it from git (git diff goal.md). Log: {logfile}")
     commit_res = team_commit(ad, s, f"artel: {key} run {human()} · {outcome}")
     if commit_res.startswith("error"):
         journal_write(ad, name, "problem", f"user project directory commit failed: {commit_res}")
@@ -4491,6 +4529,13 @@ def schedule_human(sch) -> str:
     return str(sch)
 
 
+def on_demand(d: dict) -> bool:
+    """`schedule: none` (or off, manual, false): the run has a unit and no timer; a person, a message to the worker
+    (`wake_on_message`) or another script starts it."""
+    sch = d.get("schedule")
+    return sch is False or (isinstance(sch, str) and sch.strip().lower() in ("none", "off", "manual", "on-demand", "false"))
+
+
 def runs_per_day(sch) -> int | None:
     """How many triggers per day the schedule produces (on a day when it is active). Mappings are counted exactly;
     OnCalendar strings via systemd-analyze; None when it cannot be calculated."""
@@ -4585,6 +4630,8 @@ TimeoutStartSec={backstop}
 KillMode=control-group
 TimeoutStopSec={TERM_GRACE_SEC + 15}
 """
+        if on_demand(d):
+            continue
         cal = schedule_to_calendar(d.get("schedule") or {"every": "1h"})
         cal_lines = "".join(f"OnCalendar={c}\n" for c in cal)
         units[f"{base}.timer"] = f"""[Unit]
@@ -4664,6 +4711,10 @@ def cmd_register(a) -> None:
             report.append(f"- {name}: service (tmux, restart on failure)")
         else:
             for task, d in agent_variants(name, a_def):
+                if on_demand(d):
+                    report.append(f"- {run_key(name, task)}: slot {a_def.get('slot') or 'none'} · on demand, no timer"
+                                  + (" · started by a message to the worker" if a_def.get("wake_on_message") else ""))
+                    continue
                 cal = schedule_to_calendar(d.get("schedule") or {"every": "1h"})
                 nxt = []
                 for c in cal:
@@ -4812,16 +4863,18 @@ def schedule_rows(ad: Path, agents: dict, slots: dict, project: str, live: bool 
         if not variants and not common["enabled"]:
             variants = [(None, task_def(a_def, name, None))]
         for task, d in variants:
-            sch = d.get("schedule") or {"every": "1h"}
+            od = on_demand(d)
+            sch = {"at": []} if od else d.get("schedule") or {"every": "1h"}
             window_sec = parse_duration(str(d.get("window") or slot_spec.get("window") or "50m"))
             hard_sec = parse_duration(str(d.get("hard_limit") or slot_spec.get("hard_limit") or "2h"))
             max_wait = parse_duration(str(d.get("max_wait") or slot_spec.get("max_wait") or SLOT_MAX_WAIT_DEFAULT))
             row = {**common, "key": run_key(name, task), "task": d.get("_task"), "slot": a_def.get("slot"),
-                   "schedule": sch, "schedule_text": schedule_human(sch), "calendar": schedule_to_calendar(sch),
-                   "runs_per_day": runs_per_day(sch) if common["enabled"] else 0, "window_sec": window_sec,
+                   "schedule": sch, "schedule_text": "on demand" if od else schedule_human(sch),
+                   "calendar": [] if od else schedule_to_calendar(sch),
+                   "runs_per_day": runs_per_day(sch) if common["enabled"] and not od else 0, "window_sec": window_sec,
                    "hard_sec": hard_sec, "max_wait_sec": max_wait, "prepare": bool(d.get("prepare")),
                    "unit": unit_base(project, name, task), "timer": None}
-            if live and common["enabled"]:
+            if live and common["enabled"] and not od:
                 row["timer"] = timer_state(row["unit"])
             rows.append(row)
     return rows
@@ -5005,6 +5058,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--adopt", nargs="?", const="", help="init: move the memory and identity of an agent of the earlier layout "
                                                           "(team/<old>/, agent-<old>.md, skills/<old>/); default: the same name")
     sp.add_argument("--done", help="inbox: move a processed message (id prefix, or all) to inbox/done/")
+    sp.add_argument("--no-wake", action="store_true", help="send: do not start the recipient even if its entry has wake_on_message")
     sp.add_argument("--agent", help="who acts (default $ARTEL_AGENT; without it, the user)")
     sp.set_defaults(fn=cmd_worker)
 

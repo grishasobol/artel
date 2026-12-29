@@ -1118,6 +1118,12 @@ class ProjectSettingsTest(ProjectTest):
         self.configure()
         self.assertEqual(tg.RESPONDER["role"], "artel")
         self.assertEqual(tg.identity("artel"), ("worker artel of project demo", "agents/workers/artel/SKILL.md"))
+        self.write_project_file("agents/workers/partner/SKILL.md")   # the user's own worker answers where it exists
+        self.configure()
+        self.assertEqual(tg.RESPONDER["role"], "partner")
+        self.assertIn("read agents/workers/partner/SKILL.md and act as", tg.new_prompt())
+        self.configure(bridge={"responder": {"role": "artel"}})
+        self.assertEqual(tg.RESPONDER["role"], "artel")
 
     def test_channel_text_drops_title_and_project_lines(self):
         body = "Build is red\nproject demo · agent builder\n\nTwo tests fail.\nproject demo · agent builder"

@@ -55,6 +55,12 @@ this is an agreement that the artel worker monitors through the journal and hist
   one-off agents, of scripts and of itself, creates workers and writes their core prompts, permissions and
   skills, monitors quotas, and talks to the user. Within `goal.md`, it may do anything in the container; it
   proposes anything beyond `goal.md` to the user.
+- **Partner** (`/partner`, `agents/workers/partner/`). The worker that acts together with the user; its super
+  is the user. It keeps the user's own memory in the project (their tasks, notes, what is known about them, in
+  `user/` of its directory), moves the user along, checks what the team hands to them, and passes to the team
+  what needs no human. It is not scheduled: the user starts it, and a message to its inbox starts a short run.
+  It holds the rights of the artel worker and, alone and only on the user's word, edits `goal.md`, its own core
+  prompt and permissions, and the artel worker's.
 - **Workers.** Each run is a separate process with no memory of the past beyond the files. It does one
   task and ends by writing to its `SUMMARY.md`.
 - **One-off agents and scripts.** An entry of the schedule with a prompt or a command and no directory: a single

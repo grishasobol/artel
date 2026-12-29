@@ -25,7 +25,7 @@ artel:
       env_file: ~/.config/artel/{{PROJECT}}.telegram.env   # lines ARTEL_TG_TOKEN=... and ARTEL_TG_CHAT_ID=...
       dedicated_bot: false    # true if artel alone reads this bot's incoming getUpdates; otherwise ask via Telegram is unavailable
       # bridge:               # settings of the Telegram bridge (agents.telegram below); every key is optional
-      #   responder: { harness: claude, model: opus, effort: high, role: artel }   # who answers a new session; role = a worker
+      #   responder: { harness: claude, model: opus, effort: high, role: partner }   # who answers a new session; role = a worker (default: partner, else artel)
       #   timeout: 20m        # one responder run
       #   models: { gpt: codex/gpt-6.1-sol, haiku: null }   # words that choose a model in the first message; null removes a default
       #   commands: [opus, sonnet, gpt]                       # model words shown in the bot menu
@@ -68,6 +68,20 @@ agents:
     slot: main
     task: iteration                           # the worker's skill agents/workers/artel/skills/iteration/
     schedule: { at: "00:00" }                 # or an OnCalendar string, or {days, from, to, every}
+
+  # The partner (agents/workers/partner/) is the user's own worker: it keeps the user's tasks and notes and talks to
+  # them. It has no timer: the user starts it (/partner in a live session, a message to the Telegram bot), and a
+  # message of a worker to its inbox (artel worker send partner …) starts one short run for the skill `requests`.
+  # A schedule appears here only if the user decides so.
+  partner:
+    harness: claude
+    model: opus
+    effort: high
+    task: requests                            # agents/workers/partner/skills/requests/
+    schedule: none                            # on demand: a unit without a timer
+    wake_on_message: true
+    window: 20m
+    hard_limit: 40m
 
   # Concierge: a long-running tmux service, communicating with the user through Claude remote-control.
   concierge:
