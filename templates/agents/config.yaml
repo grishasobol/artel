@@ -1,7 +1,7 @@
 # agents/config.yaml — artel agent configuration for project {{PROJECT}}
 #
 # Three parts:
-#   artel:   environment facts for the `artel` script (communication channels). Maintained by the super agent and installer.
+#   artel:   environment facts for the `artel` script (communication channels). Maintained by the artel worker and installer.
 #   slots:   parallel work lanes: directory, window, and hard limit. Agents in one slot run sequentially;
 #            agents in different slots run simultaneously (sphere is for people only; the script does not read it).
 #   agents:  agents, their tasks, and schedule. `artel register --apply` turns this into systemd --user units:
@@ -10,8 +10,9 @@
 # Edit rule: first `artel snapshot agents/config.yaml`, then edit it and add a journal entry
 # (`artel journal --type config-change "what and why"`), then run `artel register` (the dry run shows upcoming
 # triggers and structural warnings) and `artel register --apply`. Check visually with `artel schedule`.
-# The agent's work content (who it is, what it knows, what it may do, and its possible tasks) lives in its identity
-# agents/agent-<name>.md; this file contains only when, where, with what, and for which task it runs.
+# What a worker is (its goal, what it knows, what it may do, its skills) lives in its directory
+# agents/workers/<name>/; this file contains only when, where, with what, and for which skill or task it runs.
+# An entry without such a directory is a one-off agent (give it a `prompt:`) or a script (`cmd:`).
 
 artel:
   project: {{PROJECT}}
@@ -24,7 +25,7 @@ artel:
       env_file: ~/.config/artel/{{PROJECT}}.telegram.env   # lines ARTEL_TG_TOKEN=... and ARTEL_TG_CHAT_ID=...
       dedicated_bot: false    # true if artel alone reads this bot's incoming getUpdates; otherwise ask via Telegram is unavailable
       # bridge:               # settings of the Telegram bridge (agents.telegram below); every key is optional
-      #   responder: { harness: claude, model: opus, effort: high, role: super }   # who answers a new session; role = an agent's identity
+      #   responder: { harness: claude, model: opus, effort: high, role: artel }   # who answers a new session; role = a worker
       #   timeout: 20m        # one responder run
       #   models: { gpt: codex/gpt-6.1-sol, haiku: null }   # words that choose a model in the first message; null removes a default
       #   commands: [opus, sonnet, gpt]                       # model words shown in the bot menu
@@ -57,16 +58,16 @@ slots:
   #   hard_limit: 60m
 
 agents:
-  # The super agent is mandatory. Set frequency according to the number of agents and quotas: once a day while there are few agents.
-  super:
+  # The artel worker (agents/workers/artel/) is the manager and is mandatory. Set frequency according to the number
+  # of workers and quotas: once a day while there are few. No run prompt is set, so `artel run` builds it: “You are
+  # worker artel … Your identity is the directory agents/workers/artel/ … do your skill ‘iteration’ … Window ends …”.
+  artel:
     harness: claude
     model: opus                 # Claude aliases: opus | sonnet | haiku | fable; fable is stronger than opus but also spends its weekly window
     effort: high
     slot: main
+    task: iteration                           # the worker's skill agents/workers/artel/skills/iteration/
     schedule: { at: "00:00" }                 # or an OnCalendar string, or {days, from, to, every}
-    prompt: |
-      You are the super agent; your identity is skills/super/SKILL.md. This is a timer run: perform one management
-      iteration. Window ends at {{WINDOW_END}}, budget is {{BUDGET_MIN}} minutes, hard limit is {{HARD_LIMIT_MIN}} minutes.
 
   # Concierge: a long-running tmux service, communicating with the user through Claude remote-control.
   concierge:
@@ -91,11 +92,11 @@ agents:
     cmd: "artel tg bridge"
     stop_timeout: 75s         # a stop waits for the current long poll and for the responder to be terminated
 
-  # Example worker agent with several tasks (the installer replaces it with real agents).
-  # No run prompt is set, so `artel run` builds it: “You are agent builder … Your identity is
-  # agents/agent-builder.md … work on task ‘implement’ … Window ends …”. Each task in tasks gets its own timer
-  # artel-{{PROJECT}}-builder.<task>; task fields override agent fields (schedule, prepare, prompt, window,
-  # hard_limit, max_wait, session, env, enabled). The task descriptions themselves live in the identity's “Tasks” section.
+  # Example worker with several tasks (the artel worker replaces it with real workers: artel worker init builder).
+  # A task is named after a skill of the worker (agents/workers/builder/skills/implement/SKILL.md), and `artel run`
+  # builds the prompt: “You are worker builder … do your skill ‘implement’ … Window ends …”. Each task in tasks gets
+  # its own timer artel-{{PROJECT}}-builder.<task>; task fields override agent fields (schedule, prepare, prompt,
+  # window, hard_limit, max_wait, session, env, enabled).
   # builder:
   #   harness: codex                 # claude | codex | agy | opencode
   #   model: gpt-5.6-luna
@@ -104,12 +105,14 @@ agents:
   #   tasks:
   #     implement:                   # next task from PLAN.md: code until tests pass
   #       schedule: { days: "*", from: "01:00", to: "09:00", every: 1h }
-  #       prepare: agents/team/builder/prepare.sh   # exit 0: work; stdout → {{PREPARE}}; exit 3: no work, cancel the run
+  #       prepare: agents/workers/builder/prepare.sh   # exit 0: work; stdout → {{PREPARE}}; exit 3: no work, cancel the run
   #     cleanup:                     # once a day: worktree cleanup, stale branches
   #       schedule: { at: "10:00" }
   #       window: 20m
   #   env:
   #     CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000"
+  #   run_as: builder                # a permission applied from the super's side: the run belongs to this unix user
+  #                                  # (sudo -n -u; its home, harness login and file rights are prepared beforehand)
   #
   # Agent with one task: use the task field instead of tasks and a regular schedule.
   # reviewer:

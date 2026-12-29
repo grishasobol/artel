@@ -53,7 +53,7 @@ AGENTS = {}           # agents of agents/config.yaml: model and effort for messa
 CREDENTIALS = (None, None)   # bot token and chat id; never printed
 # The default responder of a new session. A profile (harness, model, effort, role) is chosen by the first message of
 # a session and stored in sessions.json (`responder`); a started session keeps it.
-RESPONDER = {"harness": "claude", "model": "opus", "effort": "high", "role": "super"}
+RESPONDER = {"harness": "claude", "model": "opus", "effort": "high", "role": "artel"}
 # A word at the start of the first message → (harness, model). Product names (claude, codex, chatgpt) are absent on
 # purpose: an ordinary message may start with one. Project words: bridge.models in config.yaml (`word: harness/model`,
 # `word: null` removes a default).
@@ -174,7 +174,9 @@ def configure(ad=None, config=None):
     PROJECT = str(section.get("project") or ROOT.name)
     SETTINGS = (((section.get("channel") or {}).get("telegram") or {}).get("bridge") or {})
     AGENTS = config.get("agents") or {}
-    RESPONDER = {"harness": "claude", "model": "opus", "effort": "high", "role": "super"}
+    # the manager answers by default: the artel worker, or `super` in a project laid out before workers
+    manager = "artel" if (AD / "workers/artel").is_dir() or not (ROOT / "skills/super/SKILL.md").exists() else "super"
+    RESPONDER = {"harness": "claude", "model": "opus", "effort": "high", "role": manager}
     RESPONDER.update({key: str(value) for key, value in (SETTINGS.get("responder") or {}).items() if key in RESPONDER and value})
     MODEL_WORDS = dict(DEFAULT_MODEL_WORDS)
     for word, target in (SETTINGS.get("models") or {}).items():
@@ -188,12 +190,16 @@ def configure(ad=None, config=None):
 
 def identity(role):
     """Who the responder is for a role → (description, file with the identity or None). bridge.roles names both for a
-    role; otherwise the role is an agent of the project: its skill, or its identity file."""
+    role; otherwise the role is a worker of the project (agents/workers/<role>/SKILL.md names the files of its
+    identity), or an agent of the earlier layout: its skill, or its identity file."""
     custom = (SETTINGS.get("roles") or {}).get(role) or {}
     path = custom.get("identity")
     if not path:
-        path = next((candidate for candidate in (f"skills/{role}/SKILL.md", f"agents/agent-{role}.md")
-                     if (ROOT / candidate).exists()), None)
+        worker = AD.relative_to(ROOT) / "workers" / role / "SKILL.md" if AD.is_relative_to(ROOT) else None
+        path = next((str(candidate) for candidate in (worker, f"skills/{role}/SKILL.md", f"agents/agent-{role}.md")
+                     if candidate and (ROOT / candidate).exists()), None)
+        if worker and path == str(worker):
+            return custom.get("who") or f"worker {role} of project {PROJECT}", path
     return custom.get("who") or f"agent {role} of project {PROJECT}", path
 
 

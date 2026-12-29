@@ -1,8 +1,8 @@
 # Roadmap · {{PROJECT}}
 
-The project's main plan. File owner: the super agent. Agents whose prompt grants them `edit` permission on the
+The project's main plan. File owner: the artel worker. Workers whose permissions grant them `edit-plan` on the
 main plan may change their own step statuses and add substeps under `artel lock roadmap -- …`. Other agents
-propose changes in their `team/<name>/STATE.md`; the super agent moves them here. Rules: the `artel/plan` prompt
+propose changes in their `workers/<name>/STATE.md`; the artel worker moves them here. Rules: the `artel/plan` prompt
 library module (`artel prompts show artel/plan`).
 
 ## Overview

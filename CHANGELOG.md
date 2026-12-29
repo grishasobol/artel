@@ -7,6 +7,35 @@ what suits its goal and its own tuning, and records the decision with `artel upd
 
 ## Unreleased
 
+- Workers. An agent with a lasting goal and memory is now a worker: a directory `agents/workers/<name>/` with
+  `SKILL.md` (the identity entry), `core.md` (CORE PROMPT: goal and way of working) and `permissions.md`
+  (PERMISSIONS, with a `grants` list), all three written by the worker's super and not changeable by the worker;
+  `self.md` (SELF PROMPT: the worker's own fast memory); `PLAN.md`, `STATE.md`, `SUMMARY.md`, `VERIFICATION.md`;
+  `inbox/`; and `skills/<skill>/SKILL.md`, work the worker repeats, named by `task:` in `config.yaml`. Every
+  harness sees a worker as the skill `/<name>` and its skills as `/<name>-<skill>`, through links to the worker's
+  files (`artel link`). Workers form a tree by `super:` that ends at the user; a worker grants no more than it
+  holds. The super agent is renamed the **artel worker** (`agents/workers/artel/`, `/artel`, `artel run artel`):
+  its goal is `goal.md`, its super is the user, and its former skill text is split into a core prompt and the
+  skills `setup`, `iteration` and `update`. New command `artel worker init | skill | list | show | check | send |
+  inbox`; `artel team init` creates a worker. `artel run` builds the prompt from the worker's directory and the
+  skill, announces unprocessed inbox messages, puts back `SKILL.md`, `core.md` and `permissions.md` when the
+  worker's own run changed them (journal entry `core-restored`), and with `run_as:` starts the run as another
+  unix user. The Telegram bridge answers as the artel worker by default. Removed templates: `skills/super`,
+  `sphere/`, `agent-prompt.md`; the charter, `artel/worker`, `artel/team-design`, `artel/plan` and `artel/config`
+  are rewritten in these terms (`edit` permission on the plan is now the grant `edit-plan`).
+  In a running project: the earlier layout keeps working unchanged (`agents/agent-<name>.md`, `team/<name>/`,
+  `skills/super`, the `super` entry in `config.yaml`; `artel skills --apply` does not remove `skills/super` while
+  there is no `agents/workers/artel/`), so moving is the project's decision and can go one agent at a time.
+  To move an agent: `artel worker init <name> --adopt` moves its memory and puts the text of its identity into
+  `core.md` unchanged; then split that text (rights into `permissions.md`, repeated tasks into skills with
+  `artel worker skill`), and fix paths in it. To move the manager: `artel worker init artel --adopt super`,
+  compare the adopted `core.md` with `artel/templates/workers/artel/`; if the project did not reshape its
+  iteration, run `artel worker init artel` once more to add the template skills and cut their text from `core.md`; rename the `super` entry in `config.yaml` to `artel` with
+  `task: iteration` and no `prompt`, `artel register --apply`, then remove `skills/super`. Finish with
+  `artel worker check`. The user should know that `/super` becomes `/artel`, and that the artel worker no longer
+  edits its own core prompt: that file is the user's.
+- Fixed: `artel run` could end with a traceback when the scope of a short run vanished between two reads.
+
 - Telegram becomes a two-way channel: `artel tg bridge` (new file `bin/artel-tg`, service agent `telegram` in the
   config template) alone reads the project's bot. A message of the user starts a responder, a harness process
   with an agent identity (the super agent's by default), and its answer goes back; sessions are reply chains with

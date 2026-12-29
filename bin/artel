@@ -21,8 +21,10 @@ Commands:
   channel    file channel of the concierge session and the Telegram bridge: watch | pending | show | reply | archive | alive
   tg         Telegram bridge: bridge (the service) | send | sessions | show N | inbox | restart
   journal    add an entry to agents/journal.md
-  team       agent spheres: init <name> (create team/<name>/ and a prompt) | status [--since] (STATE and new SUMMARY entries)
-  summary    add: add a run entry to team/<agent>/SUMMARY.md
+  worker     workers (agents with a lasting goal, memory and skills in agents/workers/<name>/): init <name> [--super W]
+             [--adopt [OLD]] | skill <worker> <skill> | list | show <name> | check | send <to> <text> | inbox [name] [--done ID|all]
+  team       the same directories by their earlier name: init <name> (= worker init) | status [--since] (STATE and new SUMMARY entries)
+  summary    add: add a run entry to the worker's SUMMARY.md
   lock       run a command under a lock (for example, edit planning/ROADMAP.md)
   escalate   record an escalation for the super agent
   snapshot   save a copy of a file in agents/history before changing it
@@ -234,6 +236,68 @@ def team_dir(ad: Path) -> Path:
     return ad.parent
 
 
+# ───────────────────────── workers ─────────────────────────
+# A worker is an agent whose goal and memory outlive one session, harness or model: a directory agents/workers/<name>/
+# with its identity (SKILL.md), core prompt and permissions (written by its super), self prompt, memory and skills.
+MANAGER = "artel"                     # the manager worker; its super is the user
+MANAGER_NAMES = (MANAGER, "super")    # "super" is the manager in a project laid out before workers
+WORKER_GUARDED = ("SKILL.md", "core.md", "permissions.md")   # written by the worker's super, never by the worker
+WORKER_START = ("SKILL.md", "core.md", "permissions.md", "self.md", "STATE.md", "PLAN.md")   # read at every start
+WORKER_LIMITS_KB = {"core.md": 30, "self.md": 4, "STATE.md": 20, "PLAN.md": 25}   # artel.workers.limits_kb overrides
+
+
+def is_manager(name: str) -> bool:
+    return name in MANAGER_NAMES
+
+
+def worker_dir(ad: Path, name: str) -> Path:
+    return ad / "workers" / name
+
+
+def worker_names(ad: Path) -> list[str]:
+    root = ad / "workers"
+    return sorted(d.name for d in root.iterdir() if d.is_dir() and not d.name.startswith(("_", "."))) if root.is_dir() else []
+
+
+def sphere_dir(ad: Path, name: str) -> Path:
+    """Directory with a worker's memory (PLAN, STATE, SUMMARY, VERIFICATION): agents/workers/<name>/, or
+    agents/team/<name>/ in a project laid out before workers. The manager is found under either of its names."""
+    for candidate in ((name,) if not is_manager(name) else (name, *[n for n in MANAGER_NAMES if n != name])):
+        for base in ("workers", "team"):
+            if (ad / base / candidate).is_dir():
+                return ad / base / candidate
+    return worker_dir(ad, name)
+
+
+def worker_meta(ad: Path, name: str) -> dict:
+    """→ {super, grants, goal}: frontmatter of the worker's core.md and permissions.md."""
+    d = worker_dir(ad, name)
+    core = frontmatter(d.joinpath("core.md").read_text(encoding="utf-8")) if (d / "core.md").exists() else {}
+    perm = frontmatter(d.joinpath("permissions.md").read_text(encoding="utf-8")) if (d / "permissions.md").exists() else {}
+    grants = perm.get("grants") or []
+    return {"super": str(core.get("super") or ("user" if is_manager(name) else MANAGER)),
+            "grants": [str(g) for g in (grants if isinstance(grants, list) else [grants])],
+            "goal": str(core.get("goal") or "")}
+
+
+def worker_holds(ad: Path, name: str, grant: str) -> bool:
+    """The user holds everything; a worker holds what its permissions.md grants."""
+    if name == "user":
+        return True
+    grants = worker_meta(ad, name)["grants"]
+    return grant in grants or "all" in grants
+
+
+def worker_skills(ad: Path, name: str) -> list[str]:
+    root = worker_dir(ad, name) / "skills"
+    return sorted(d.name for d in root.iterdir() if (d / "SKILL.md").exists()) if root.is_dir() else []
+
+
+def worker_inbox(ad: Path, name: str) -> list[Path]:
+    box = worker_dir(ad, name) / "inbox"
+    return sorted(p for p in box.glob("*.md") if p.is_file()) if box.is_dir() else []
+
+
 def git_toplevel(path: Path) -> Path | None:
     rc, so, _ = run_bin(["git", "-C", str(path), "rev-parse", "--show-toplevel"], timeout=15)
     return Path(so.strip()) if rc == 0 and so.strip() else None
@@ -337,11 +401,21 @@ def link_skills(root: Path) -> list[str]:
     claude, codex, and opencode. Remove dangling symlinks to deleted skills."""
     changed: list[str] = []
     skills = sorted(d.name for d in (root / "skills").iterdir() if d.is_dir() and (d / "SKILL.md").exists()) if (root / "skills").is_dir() else []
+    wroot = root / "agents" / "workers"
+    workers = [w for w in worker_names(wroot.parent) if (wroot / w / "SKILL.md").exists()]
     for sd in SKILL_DIRS:
         depth = len(Path(sd).parts)
         for name in skills:
             if relink(root / sd / name, "../" * depth + f"skills/{name}"):
                 changed.append(f"{sd}/{name}")
+        # a worker is the skill <worker> (its identity: the whole directory) and the skills <worker>-<skill>;
+        # links, not copies, so the worker's files stay the only text. A project skill of the same name wins.
+        up = "../" * depth + str(wroot.relative_to(root)) if workers else ""
+        for w in workers:
+            targets = {w: f"{up}/{w}", **{f"{w}-{sk}": f"{up}/{w}/skills/{sk}" for sk in worker_skills(wroot.parent, w)}}
+            for name, target in targets.items():
+                if name not in skills and relink(root / sd / name, target):
+                    changed.append(f"{sd}/{name}")
         d = root / sd
         if d.is_dir():
             for p in d.iterdir():
@@ -490,7 +564,9 @@ def cmd_skills(a) -> None:
         cur = p.read_text(encoding="utf-8")
         stale = origin.get(rel) == sha256_text(cur) or any(
             skill_matches_template(v, cur, mapping) for v in template_versions(sh, f"templates/skills/{rel}"))
-        if stale:
+        if stale and rel == "super/SKILL.md" and not worker_dir(ad, MANAGER).is_dir():
+            own.append(rel)   # the manager's only identity until the project moves to workers (artel worker init artel --adopt super)
+        elif stale:
             to_remove.append(rel)
             report.append(f"- {rel}: untouched copy of a skill no longer in templates; will be removed")
         else:
@@ -571,7 +647,8 @@ def prompt_modules(ad: Path) -> dict[str, Path]:
 
 
 def identity_files(ad: Path) -> list[Path]:
-    return sorted(p for p in ad.glob("agent-*.md") if p.is_file())
+    """Texts compiled from the prompt library: core prompts of workers, and agent-<name>.md of the earlier layout."""
+    return sorted(p for p in [*ad.glob("workers/*/core.md"), *ad.glob("agent-*.md")] if p.is_file())
 
 
 def cmd_prompts(a) -> None:
@@ -606,12 +683,12 @@ def cmd_prompts(a) -> None:
     head = artel_commit(sh)
     ids = identity_files(ad)
     if not ids:
-        print("no identities in agents/agent-*.md")
+        print("no identities in agents/workers/*/core.md or agents/agent-*.md")
         return
     print(f"# artel prompts status · artel {head}")
     for p in ids:
         fm = frontmatter(p.read_text(encoding="utf-8"))
-        agent = p.name[len("agent-"):-3]
+        agent = p.parent.name if p.name == "core.md" else p.name[len("agent-"):-3]
         sources = fm.get("sources") or []
         base = str(fm.get("artel") or "").strip()
         if not sources or not base:
@@ -651,7 +728,8 @@ def cmd_prompts(a) -> None:
 
 RELEASE_TAG_RE = re.compile(r"v(\d+)\.(\d+)\.(\d+)")   # a release is a tag vMAJOR.MINOR.PATCH in the origin of the artel clone
 UPDATE_AREAS = (("command", ("bin/",)), ("charter", ("charter.md",)), ("prompt library", ("templates/prompts/",)),
-                ("skill templates", ("templates/skills/",)), ("project templates", ("templates/",)),
+                ("skill templates", ("templates/skills/",)), ("worker templates", ("templates/workers/", "templates/worker/")),
+                ("project templates", ("templates/",)),
                 ("install scripts", ("install/",)))
 UPDATE_REST = "docs, tests and the rest"
 UPDATE_DONE_HINT = 'artel update --done "<adopted; adapted; declined and why; deferred>"'
@@ -989,6 +1067,11 @@ def cmd_init(a) -> None:
 
     ad = root / "agents"
     log += [f"created agents/{p}" for p in copy_tree_missing(tpl / "agents", ad, mapping)]
+    for worker in sorted(d.name for d in (tpl / "workers").iterdir() if d.is_dir()) if (tpl / "workers").is_dir() else []:
+        made = worker_layout(sh, worker_dir(ad, worker), {
+            **mapping, "AGENT": worker, "SUPER": "user" if is_manager(worker) else MANAGER, "ARTEL_COMMIT": artel_commit(sh)})
+        (worker_dir(ad, worker) / "inbox").mkdir(exist_ok=True)
+        log += [f"created agents/workers/{worker}/{p}" for p in made]
     if git_toplevel(ad) != ad:
         ok, out = git_ok(ad, "init", "-q", "-b", "main")
         log.append("git init agents/" if ok else f"ERROR git init agents/: {out}")
@@ -1028,7 +1111,8 @@ def cmd_init(a) -> None:
                  "  artel command not in PATH yet: open a new shell (PATH line added to ~/.profile and ~/.bashrc)\n" if path_lines else
                  f"  artel command not in PATH: export PATH={sh / 'bin'}:$PATH\n")
     print(f"\nDone: {root}\n  goal.md       project goal (written by the user with the installer)\n  agents/       plans, journal, config, prompts (its own git)\n"
-          f"  skills/       super (/super) and consilium (/consilium) skills, linked into every harness (artel link updates links)\n  artel/        artel system (submodule at a release of its origin; artel update); prompt library templates/prompts (artel prompts)\n"
+          f"  agents/workers/  workers: the artel worker (/artel) manages the rest; each is a skill in every harness\n"
+          f"  skills/       project skills such as consilium (/consilium), linked into every harness (artel link updates links)\n  artel/        artel system (submodule at a release of its origin; artel update); prompt library templates/prompts (artel prompts)\n"
           f"  src/          project repositories (submodules or mounts)\n" + path_hint)
 
 
@@ -1070,14 +1154,15 @@ def cmd_cheatsheet(a) -> None:
         ("enter", enter, "shell inside (append a command to run it)"),
         ("status", "artel env · artel quota · cat agents/planning/STATE.md", "environment, quotas, position"),
         ("schedule", "artel schedule · systemctl --user list-timers 'artel-*'", "slots, agents, next runs"),
-        ("talk", "claude, then /super [message]", "live session with the super agent"),
-        ("run now", "artel run super · artel run <agent> [--task <t>]", "outside the schedule; --dry-run"),
+        ("talk", "claude, then /artel [message]", "live session with the artel worker; /<worker> for any other"),
+        ("run now", "artel run artel · artel run <worker> [--task <t>]", "outside the schedule; --dry-run"),
+        ("workers", "artel worker list · artel worker show <name>", "who exists, under whom, with which rights"),
         ("logs", f"journalctl --user -u '{c}-*' -f · agents/state/logs/", "units; one file per run"),
         ("journal", "tail -40 agents/journal.md · artel journal \"<text>\"", "decisions and events"),
         ("pause", f"systemctl --user stop '{c}-*.timer'", "resume: artel register --apply"),
         ("stop all", "artel unregister", "back: artel register --apply"),
-        ("goal", "edit goal.md, then /super \"goal.md changed\"", "or a message in the channel"),
-        ("update", "artel update · artel update --apply", "artel releases; super does this in its runs"),
+        ("goal", "edit goal.md, then /artel \"goal.md changed\"", "or a message in the channel"),
+        ("update", "artel update · artel update --apply", "artel releases; the artel worker does this in its runs"),
         ("snapshot", f"incus snapshot create|restore|list {c} [<name>]", "rollback point"),
         ("container", f"incus stop|start {c} · incus delete -f {c}", "the project lives inside"),
         ("logins", f"install/auth-transfer.sh {c} --check", "per harness, from the host clone"),
@@ -1357,10 +1442,10 @@ def failures_update(ad: Path, agent: str, ok: bool) -> int:
 
 def alert_run_failure(ad: Path, s: dict, agent: str, a_def: dict, harness: str, outcome: str, detail: str,
                       logfile: Path, streak: int) -> None:
-    """Super agent: every failure (error/killed) is sent to the user; otherwise it is visible only in the journal.
+    """Manager (the artel worker): every failure (error/killed) is sent to the user; otherwise it is visible only in the journal.
     Worker: after FAILURE_STREAK_PAUSE consecutive failures, notify the user and skip timer runs
     until the count is reset (`artel run <agent> --force` or success)."""
-    is_super = agent == "super" or bool(a_def.get("alert_failures"))
+    is_super = is_manager(agent) or bool(a_def.get("alert_failures"))
     if is_super:
         text = (f"Agent {agent} ({harness}) run ended with outcome {outcome}: {detail}.\n"
                 f"This run's report will not arrive. Log: {logfile}\n"
@@ -1552,45 +1637,268 @@ def substitute(text: str, mapping: dict) -> str:
     return re.sub("\x00([A-Z_]+)\x00", lambda m: "{{" + m.group(1) + "}}", text)
 
 
-def cmd_team(a) -> None:
-    ad = find_ad()
-    _, s = load_cfg(ad)
+WORKER_NAME_RE = r"[a-z][a-z0-9_-]{1,30}"
+
+
+def worker_init(ad: Path, s: dict, name: str, sup: str | None, adopt: str | None, creator: str) -> list[str]:
+    """Create agents/workers/<name>/ from templates (templates/workers/<name>/ when artel ships that worker, otherwise
+    templates/worker/); nothing existing is overwritten. adopt: first move the memory and the identity of an agent of
+    the earlier layout (team/<old>/, agent-<old>.md or skills/<old>/SKILL.md) into the directory, text unchanged."""
+    if not re.fullmatch(WORKER_NAME_RE, name) or name == "user":
+        die("worker name: lowercase Latin letters, digits, hyphens, no spaces; for example builder")
+    # by default the creator is the super: a worker for what it creates, the artel worker for what the user creates
+    sup = sup or ("user" if is_manager(name) else creator if creator_is_worker(ad, creator) else MANAGER)
+    if sup != "user" and sup != name and not worker_dir(ad, sup).is_dir() and not is_manager(sup):
+        die(f"super {sup!r} is not a worker (artel worker list)")
+    if creator_is_worker(ad, creator) and not worker_holds(ad, creator, "create-workers"):
+        die(f"worker {creator} has no `create-workers` grant in its permissions.md; ask its super "
+            f"({worker_meta(ad, creator)['super']}): artel worker send {worker_meta(ad, creator)['super']} …", EXIT_CFG)
+    sh = artel_home()
+    if not (sh / "templates" / "worker").is_dir():
+        die(f"templates not found: {sh / 'templates' / 'worker'}")
+    dest = worker_dir(ad, name)
     project = project_name(ad, s)
-    if a.sub == "init":
-        if not a.name:
-            die("specify an agent name: artel team init <name>")
-        name = a.name
-        if not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}", name):
-            die("agent name: Latin letters, digits, hyphens, no spaces; for example builder")
-        tpl = artel_home() / "templates" / "sphere"
-        if not tpl.exists():
-            die(f"templates not found: {tpl}")
-        dest = ad / "team" / name
-        mapping = {"AGENT": name, "PROJECT": project, "DATE": now().strftime("%Y-%m-%d"), "ARTEL_HOME": str(artel_home()),
-                   "ARTEL_COMMIT": artel_commit(artel_home())}
-        created = []
-        for f in sorted(tpl.glob("*.md")):
-            target = dest / f.name
+    mapping = {"AGENT": name, "SUPER": sup, "PROJECT": project, "DATE": now().strftime("%Y-%m-%d"), "ARTEL_HOME": str(sh),
+               "ARTEL_COMMIT": artel_commit(sh)}
+    created: list[str] = []
+    if adopt:
+        dest.mkdir(parents=True, exist_ok=True)
+        old_sphere = ad / "team" / adopt
+        for f in sorted(old_sphere.iterdir()) if old_sphere.is_dir() else []:
+            if not (dest / f.name).exists():
+                shutil.move(str(f), str(dest / f.name))
+                created.append(f"{dest.relative_to(ad)}/{f.name} (moved from team/{adopt}/)")
+        if old_sphere.is_dir() and not any(old_sphere.iterdir()):
+            old_sphere.rmdir()
+        old_identity = next((f for f in (ad / f"agent-{adopt}.md", ad.parent / "skills" / adopt / "SKILL.md") if f.is_file()), None)
+        if old_identity and not (dest / "core.md").exists():
+            text = old_identity.read_text(encoding="utf-8")
+            body = re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S)
+            fm = frontmatter(text)
+            head = [f"worker: {name}", f"super: {sup}"] + ([f"goal: goal.md"] if is_manager(name) else [])
+            head += [f"sources: [{', '.join(map(str, fm['sources']))}]"] if fm.get("sources") else []
+            head += [f"{k}: {fm[k]}" for k in ("artel", "compiled") if fm.get(k)]
+            head.append(f"adopted: {now():%Y-%m-%d} from {old_identity.relative_to(ad.parent)}")
+            atomic_write(dest / "core.md", "---\n" + "\n".join(head) + "\n---\n" + body)
+            os.chmod(dest / "core.md", 0o644)
+            created.append(f"{dest.relative_to(ad)}/core.md (text of {old_identity.relative_to(ad.parent)}, unchanged)")
+    created += [f"{dest.relative_to(ad)}/{rel}" for rel in worker_layout(sh, dest, mapping, skills=not adopt)]
+    (dest / "inbox").mkdir(exist_ok=True)
+    return created
+
+
+def worker_layout(sh: Path, dest: Path, mapping: dict, skills: bool = True) -> list[str]:
+    """Copy the files a worker directory lacks: first templates/workers/<name>/ (a worker artel ships, such as the
+    artel worker), then the common templates/worker/. → created paths relative to dest."""
+    created: list[str] = []
+    for tpl in (sh / "templates" / "workers" / dest.name, sh / "templates" / "worker"):
+        for f in sorted(p for p in tpl.rglob("*") if p.is_file()) if tpl.is_dir() else []:
+            rel = f.relative_to(tpl)
+            if rel.parts[0] == "skill" and tpl.name == "worker":   # the template of one skill: artel worker skill
+                continue
+            if rel.parts[0] == "skills" and not skills:   # an adopted identity already says how its work is done
+                continue
+            target = dest / rel
             if target.exists():
                 continue
             atomic_write(target, substitute(f.read_text(encoding="utf-8"), mapping))
-            created.append(str(target.relative_to(ad)))
-        prompt = ad / f"agent-{name}.md"
-        prompt_tpl = artel_home() / "templates" / "agent-prompt.md"
-        if name != "super" and not prompt.exists() and prompt_tpl.exists():
-            atomic_write(prompt, substitute(prompt_tpl.read_text(encoding="utf-8"), mapping))
-            created.append(str(prompt.relative_to(ad)))
-        journal_write(ad, agent_name(a), "team-init", f"created agent sphere {name}: " + ", ".join(created))
-        print("\n".join(created) if created else "everything already exists")
+            os.chmod(target, 0o644)
+            created.append(str(rel))
+    return created
+
+
+def creator_is_worker(ad: Path, creator: str) -> bool:
+    return creator not in ("user", "agent") and worker_dir(ad, creator).is_dir()
+
+
+def cmd_worker(a) -> None:
+    ad = find_ad()
+    _, s = load_cfg(ad)
+    root = team_dir(ad)
+    me = getattr(a, "agent", None) or os.environ.get("ARTEL_AGENT") or "user"
+    if a.sub == "init":
+        if not a.name:
+            die("specify a worker name: artel worker init <name> [--super <worker>] [--adopt [<old agent>]]")
+        adopt = (a.adopt or a.name) if a.adopt is not None else None
+        created = worker_init(ad, s, a.name, a.super, adopt, me)
+        links = link_skills(root)
+        journal_write(ad, me, "worker-init", f"worker {a.name} (super {worker_meta(ad, a.name)['super']}): " + (", ".join(created) or "everything already existed"))
+        print("\n".join(created + [f"link {x}" for x in links]) if created or links else "everything already exists")
+        if adopt:
+            print(f"\nadopted from the earlier layout: the text of core.md is the old identity. Review it (paths team/{adopt}/ → "
+                  f"workers/{a.name}/, agent-{adopt}.md and skills/{adopt}/ → the worker directory), move rights into permissions.md "
+                  f"and repeated work into skills (artel worker skill {a.name} <skill>), rename the entry in agents/config.yaml if "
+                  f"the name changed, then remove the old identity file and run artel register --apply.")
+        return
+    if a.sub == "skill":
+        if not a.name or not a.text or not re.fullmatch(WORKER_NAME_RE, a.text):
+            die("usage: artel worker skill <worker> <skill>")
+        d = worker_dir(ad, a.name)
+        if not d.is_dir():
+            die(f"no worker {a.name} (artel worker list)")
+        if creator_is_worker(ad, me) and me != a.name and worker_meta(ad, a.name)["super"] != me:
+            die(f"a skill of {a.name} is written by {a.name} or by its super ({worker_meta(ad, a.name)['super']})", EXIT_CFG)
+        target = d / "skills" / a.text / "SKILL.md"
+        if target.exists():
+            die(f"{target.relative_to(ad)} already exists")
+        tpl = artel_home() / "templates" / "worker" / "skill" / "SKILL.md"
+        atomic_write(target, substitute(tpl.read_text(encoding="utf-8"), {
+            "AGENT": a.name, "SKILL": a.text, "PROJECT": project_name(ad, s), "DATE": now().strftime("%Y-%m-%d")}))
+        os.chmod(target, 0o644)
+        links = link_skills(root)
+        journal_write(ad, me, "worker-skill", f"skill {a.name}-{a.text}: {target.relative_to(ad)}")
+        print("\n".join([str(target.relative_to(ad))] + [f"link {x}" for x in links]))
+        return
+    names = worker_names(ad)
+    if a.sub == "list":
+        if not names:
+            print("no workers (artel worker init <name>)")
+            return
+        data, _ = load_cfg(ad)
+        entries = data.get("agents") or {}
+        metas = {n: worker_meta(ad, n) for n in names}
+
+        def line(n: str, depth: int) -> None:
+            e = entries.get(n) or (entries.get("super") if is_manager(n) else None) or {}
+            run = (f"{e.get('harness', 'claude')} {e.get('model', '')}".strip() + ("" if e.get("enabled") is not False else " (disabled)")) if e else "not scheduled"
+            size = sum((worker_dir(ad, n) / f).stat().st_size for f in WORKER_START if (worker_dir(ad, n) / f).is_file())
+            skills = worker_skills(ad, n)
+            print(f"{'  ' * depth}- {n} · {run} · grants: {', '.join(metas[n]['grants']) or 'none'} · start {size / 1000:.1f} KB"
+                  + (f" · skills: {', '.join(skills)}" if skills else "") + (f" · inbox {len(worker_inbox(ad, n))}" if worker_inbox(ad, n) else ""))
+            for child in names:
+                if metas[child]["super"] == n and child != n:
+                    line(child, depth + 1)
+        print(f"# workers of project {project_name(ad, s)} (the tree follows `super` in core.md)\n- user")
+        for n in names:
+            if metas[n]["super"] == "user" or metas[n]["super"] not in names:
+                line(n, 1)
+        return
+    if a.sub == "show":
+        if a.name not in names:
+            die(f"no worker {a.name} (artel worker list)")
+        d = worker_dir(ad, a.name)
+        meta = worker_meta(ad, a.name)
+        parts = [("IDENTITY", d / "SKILL.md"), ("CORE PROMPT", d / "core.md")]
+        if meta["goal"]:
+            parts.append((f"GOAL ({meta['goal']}, part of the core prompt)", root / meta["goal"]))
+        parts += [("PERMISSIONS", d / "permissions.md"), ("SELF PROMPT", d / "self.md"), ("STATE", d / "STATE.md")]
+        for title, f in parts:
+            print(f"\n{'=' * 70}\n{title} · {f.relative_to(root) if f.is_relative_to(root) else f}\n{'=' * 70}")
+            print(f.read_text(encoding="utf-8").rstrip() if f.is_file() else "(missing)")
+        skills = worker_skills(ad, a.name)
+        print(f"\nskills: {', '.join(f'{a.name}-{sk}' for sk in skills) or 'none'} · super: {meta['super']} · inbox: {len(worker_inbox(ad, a.name))}")
+        return
+    if a.sub == "check":
+        limits = {**WORKER_LIMITS_KB, **{str(k): v for k, v in (cget(s, "workers.limits_kb") or {}).items()}}
+        problems, notes = [], []
+        metas = {n: worker_meta(ad, n) for n in names}
+        for n in names:
+            d = worker_dir(ad, n)
+            missing = [f for f in ("SKILL.md", "core.md", "permissions.md", "self.md", "STATE.md") if not (d / f).is_file()]
+            if missing:
+                problems.append(f"{n}: missing {', '.join(missing)}")
+            sup = metas[n]["super"]
+            if sup != "user" and sup not in names:
+                problems.append(f"{n}: super {sup!r} is neither a worker nor the user")
+            seen, cur = {n}, sup
+            while cur != "user" and cur in metas:
+                if cur in seen:
+                    problems.append(f"{n}: the chain of supers returns to {cur}; it must end at the user")
+                    break
+                seen.add(cur)
+                cur = metas[cur]["super"]
+            if sup in metas and "all" not in metas[sup]["grants"]:
+                extra = [g for g in metas[n]["grants"] if g not in metas[sup]["grants"]]
+                if extra:
+                    problems.append(f"{n}: holds {', '.join(extra)}, which its super {sup} does not hold: a worker grants no more than it has")
+            if metas[n]["goal"] and not (root / metas[n]["goal"]).is_file():
+                problems.append(f"{n}: goal file {metas[n]['goal']} named in core.md does not exist")
+            for sk in worker_skills(ad, n):
+                got = str(frontmatter((d / "skills" / sk / "SKILL.md").read_text(encoding="utf-8")).get("name") or "")
+                if got != f"{n}-{sk}":
+                    problems.append(f"{n}: skill {sk} has `name: {got}` in its frontmatter; harnesses need {n}-{sk}")
+            if (d / "SKILL.md").is_file() and not any((root / sd / n).is_symlink() for sd in SKILL_DIRS):
+                problems.append(f"{n}: not linked into the harness skill directories; run artel link")
+            total = 0
+            for f in WORKER_START:
+                size = (d / f).stat().st_size if (d / f).is_file() else 0
+                total += size
+                if f in limits and size > float(limits[f]) * 1000:
+                    notes.append(f"{n}: {f} is {size / 1000:.1f} KB, limit {limits[f]} KB: shorten it (history goes to SUMMARY.md)")
+            unfilled = sorted({m for f in WORKER_GUARDED if (d / f).is_file()
+                               for m in re.findall(r"\{\{[A-Z_]+\}\}", (d / f).read_text(encoding="utf-8"))})
+            if unfilled:
+                notes.append(f"{n}: template placeholders left for its super to fill: {', '.join(unfilled)}")
+            notes.append(f"{n}: reads {total / 1000:.1f} KB at every start")
+        print(f"# artel worker check · {len(names)} worker(s)")
+        print("\n".join(f"- PROBLEM {x}" for x in problems) or "- structure, hierarchy and grants: no problems")
+        print("\n".join(f"- {x}" for x in notes))
+        if problems:
+            sys.exit(EXIT_ERR)
+        return
+    if a.sub == "send":
+        if not a.name:
+            die("usage: artel worker send <to> <text | ->")
+        to = a.name
+        if to == "user":
+            die("the user is reached through the channel: artel notify / artel ask", EXIT_CFG)
+        if to not in names:
+            die(f"no worker {to} (artel worker list)")
+        text = read_text_arg(a.text)
+        rid = new_id()
+        path = worker_dir(ad, to) / "inbox" / f"{rid}-{re.sub(r'[^A-Za-z0-9_-]', '', me) or 'agent'}.md"
+        atomic_write(path, f"---\nid: {rid}\nfrom: {me}\nto: {to}\ncreated: {iso()}\n---\n{text.rstrip()}\n")
+        os.chmod(path, 0o644)
+        journal_write(ad, me, "worker-message", f"to {to}: {text.strip().splitlines()[0][:160]} ({path.relative_to(ad)})")
+        print(path.relative_to(ad))
+        return
+    if a.sub == "inbox":
+        who = a.name or me
+        if who not in names:
+            die(f"no worker {who} (artel worker inbox <name>)")
+        box = worker_inbox(ad, who)
+        if a.done:
+            picked = box if a.done == "all" else [p for p in box if p.name.startswith(a.done)]
+            if not picked:
+                die(f"no unprocessed message {a.done!r} in the inbox of {who}")
+            done = worker_dir(ad, who) / "inbox" / "done"
+            done.mkdir(parents=True, exist_ok=True)
+            for pth in picked:
+                pth.rename(done / pth.name)
+                print(f"done: {pth.name}")
+            return
+        if not box:
+            print(f"inbox of {who}: empty")
+            return
+        for pth in box:
+            print(f"\n{'─' * 70}\n{pth.relative_to(ad)}\n{pth.read_text(encoding='utf-8').rstrip()}")
+        print(f"\n{len(box)} message(s); after acting on one: artel worker inbox {who} --done <id> (or all)")
+        return
+    die(f"unknown worker subcommand {a.sub}")
+
+
+def cmd_team(a) -> None:
+    """The earlier name of `artel worker`: `team init` creates a worker, `team status` reads every worker and every
+    sphere of the earlier layout (agents/team/<name>/)."""
+    ad = find_ad()
+    _, s = load_cfg(ad)
+    if a.sub == "init":
+        if not a.name:
+            die("specify a worker name: artel team init <name>")
+        created = worker_init(ad, s, a.name, None, None, agent_name(a))
+        links = link_skills(team_dir(ad))
+        journal_write(ad, agent_name(a), "worker-init", f"worker {a.name}: " + (", ".join(created) or "everything already existed"))
+        print("\n".join(created + [f"link {x}" for x in links]) if created or links else "everything already exists")
         return
     if a.sub == "status":
         since = parse_since(ad, a.since)
+        dirs = [worker_dir(ad, n) for n in worker_names(ad)]
         root = ad / "team"
-        dirs = sorted(d for d in root.iterdir() if d.is_dir() and not d.name.startswith("_")) if root.exists() else []
+        dirs += sorted(d for d in root.iterdir() if d.is_dir() and not d.name.startswith("_")) if root.exists() else []
         if a.agent:
             dirs = [d for d in dirs if d.name == a.agent]
         if not dirs:
-            print("no agent spheres (artel team init <name>)")
+            print("no workers (artel worker init <name>)")
             return
         for d in dirs:
             print(f"\n{'=' * 70}\n{d.name}\n{'=' * 70}")
@@ -1632,7 +1940,7 @@ def cmd_summary(a) -> None:
         die("subcommand: artel summary add …")
     text = read_text_arg(a.text)
     run = a.run or os.environ.get("ARTEL_RUN") or now().strftime("%Y-%m-%d_%H-%M")
-    path = ad / "team" / agent / "SUMMARY.md"
+    path = sphere_dir(ad, agent) / "SUMMARY.md"
     if not path.exists():
         die(f"{path} not found: run artel team init {agent} first", EXIT_CFG)
     append_text(path, f"\n## {human()} · run {run} · {a.status}\n{text}\n")
@@ -2988,9 +3296,25 @@ def agent_variants(name: str, a_def: dict) -> list[tuple[str | None, dict]]:
     return [(t, d) for t, d in out if d.get("enabled") is not False]
 
 
-def default_prompt(name: str, task: str | None, has_prepare: bool) -> str:
-    """Run prompt when config.yaml has none: identity plus task name. The content lives in
-    agents/agent-<name>.md, so editing it does not require re-registration."""
+def default_prompt(name: str, task: str | None, has_prepare: bool, ad: Path | None = None) -> str:
+    """Run prompt when config.yaml has none: who the worker is and what to do, by name. The content lives in the
+    worker's directory (or agents/agent-<name>.md of the earlier layout), so editing it needs no re-registration."""
+    if ad is not None and (worker_dir(ad, name) / "SKILL.md").exists():
+        rel = f"agents/workers/{name}"
+        if task and task in worker_skills(ad, name):
+            what = f"do your skill “{task}” ({rel}/skills/{task}/SKILL.md)"
+        elif task:
+            what = f"work on task “{task}” as your core prompt describes it"
+        else:
+            what = "take the next unfinished task from your PLAN.md"
+        new = len(worker_inbox(ad, name))
+        text = (f"You are worker {name} in project {{{{PROJECT}}}} of the artel system; this is a run, not a live session. "
+                f"Your identity is the directory {rel}/: read SKILL.md there and what it names (core.md, permissions.md, "
+                f"self.md, STATE.md, PLAN.md), and artel/charter.md. "
+                + (f"Your inbox holds {new} unprocessed message(s) ({rel}/inbox/): read them first. " if new else "")
+                + f"Then {what}. Window ends at {{{{WINDOW_END}}}}; budget {{{{BUDGET_MIN}}}} minutes; "
+                f"hard limit ends at {{{{HARD_END}}}}.")
+        return text + ("\nPreparation data:\n{{PREPARE}}" if has_prepare else "")
     what = (f"work on task “{task}” from the identity's “Tasks” section" if task
             else f"take the next unfinished task from your agents/team/{name}/PLAN.md")
     text = (f"You are agent {name} in project {{{{PROJECT}}}} of the artel system. Your identity is agents/agent-{name}.md; "
@@ -3000,6 +3324,33 @@ def default_prompt(name: str, task: str | None, has_prepare: bool) -> str:
     if has_prepare:
         text += "\nPreparation data:\n{{PREPARE}}"
     return text
+
+
+def worker_guard_read(ad: Path, name: str) -> dict:
+    """Content of the files a worker must not change in its own run, read before the run. Empty for an agent
+    without a worker directory and for a worker whose permissions grant `own-core`."""
+    d = worker_dir(ad, name)
+    if not d.is_dir() or worker_holds(ad, name, "own-core"):
+        return {}
+    return {f: (d / f).read_bytes() if (d / f).is_file() else None for f in WORKER_GUARDED}
+
+
+def worker_guard_restore(ad: Path, name: str, before: dict) -> list[str]:
+    """Put back what the run changed in the guarded files → names of the restored files."""
+    d = worker_dir(ad, name)
+    restored = []
+    for f, content in before.items():
+        path = d / f
+        now_content = path.read_bytes() if path.is_file() else None
+        if now_content == content:
+            continue
+        if content is None:
+            path.unlink()
+        else:
+            d.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        restored.append(f)
+    return restored
 
 
 def pid_alive(pid: int) -> bool:
@@ -3532,7 +3883,7 @@ def run_usage(harness: str, text: str) -> dict | None:
 def plan_marks(ad: Path, agent: str) -> dict:
     """Status mark of every plan step the agent can change: {(file, step id): mark} over the roadmap and its PLAN."""
     out = {}
-    for rel in ("planning/ROADMAP.md", f"team/{agent}/PLAN.md"):
+    for rel in ("planning/ROADMAP.md", str((sphere_dir(ad, agent) / "PLAN.md").relative_to(ad))):
         try:
             text = (ad / rel).read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -3545,7 +3896,7 @@ def plan_marks(ad: Path, agent: str) -> dict:
 def run_summary_entry(ad: Path, agent: str, started: float) -> tuple[str | None, str]:
     """→ (status, text) of the newest SUMMARY entry the agent wrote since the run began; (None, "") without one.
     Entries added by artel itself (`· system`) do not count."""
-    own = ad / "team" / agent / "SUMMARY.md"
+    own = sphere_dir(ad, agent) / "SUMMARY.md"
     path = own if own.exists() else ad / "planning" / "SUMMARY.md"
     try:
         entries = summary_entries(path.read_text(encoding="utf-8", errors="replace"))
@@ -3818,7 +4169,7 @@ def cmd_run(a) -> None:
         os.execvpe(argv[0], argv, env)
 
     streak_before = int(failures_read(ad).get(name, 0) or 0)
-    if streak_before >= FAILURE_STREAK_PAUSE and name != "super" and not a.force and not a.dry_run:
+    if streak_before >= FAILURE_STREAK_PAUSE and not is_manager(name) and not a.force and not a.dry_run:
         journal_write(ad, name, "skip", f"run skipped: {streak_before} consecutive failures; clear pause: artel run {name} --force")
         print(f"artel run: {name}: skipped after {streak_before} consecutive failures; clear pause: artel run {name} --force", file=sys.stderr)
         sys.exit(EXIT_TIMEOUT)
@@ -3865,7 +4216,7 @@ def cmd_run(a) -> None:
     subst = {"AGENT": name, "TASK": task or "", "PROJECT": project, "DATE": human(), "ARTEL_HOME": str(artel_home()),
              "SLOT": slot_name or "", "WINDOW_END": fmt_hm(window_end), "BUDGET_MIN": window_sec // 60,
              "HARD_LIMIT_MIN": hard_sec // 60, "HARD_END": fmt_hm(hard_end), "PREPARE": prep_out.strip()}
-    prompt = render_prompt(str(a_def.get("prompt") or default_prompt(name, task, bool(a_def.get("prepare")))), subst)
+    prompt = render_prompt(str(a_def.get("prompt") or default_prompt(name, task, bool(a_def.get("prepare")), ad)), subst)
     sessions = state_dir(ad) / "sessions.json"
     try:
         sess_map = json.loads(sessions.read_text(encoding="utf-8"))
@@ -3873,6 +4224,11 @@ def cmd_run(a) -> None:
         sess_map = {}
     resume = sess_map.get(name) if a_def.get("session") == "continue" else None
     harness, argv, via_stdin = build_harness_cmd(a_def, prompt, cwd, resume)
+    if a_def.get("run_as"):
+        # A restriction set by the worker's super: the run belongs to another unix user (its own home, logins and
+        # file rights, prepared by the super). Only the variables of the run cross over.
+        keep = sorted(k for k in env if k.startswith("ARTEL_") or k in (a_def.get("env") or {}))
+        argv = ["sudo", "-n", "-H", "-u", str(a_def["run_as"]), f"--preserve-env={','.join(keep)}", "--", *argv]
     scope_unit = f"artel-{project}-{key}-run.scope"
     if cgroup_path(scope_unit):
         journal_write(ad, name, "leftovers", f"processes from the previous run remain in {scope_unit}; stopping them before start")
@@ -3899,6 +4255,7 @@ def cmd_run(a) -> None:
         return
 
     marks_before = plan_marks(ad, name)
+    guarded = worker_guard_read(ad, name)
     logs = state_dir(ad) / "logs" / name
     logs.mkdir(parents=True, exist_ok=True)
     logfile = logs / (f"{dt.datetime.now():%Y-%m-%d_%H-%M-%S}" + (f"_{task}" if task else "") + ".log")
@@ -3944,10 +4301,11 @@ def cmd_run(a) -> None:
             live.reader.join(15)
     finally:
         fh.close()
-        if wrapped is not argv and cgroup_path(scope_unit):
+        scope_dir = cgroup_path(scope_unit) if wrapped is not argv else None   # read once: an empty scope vanishes on its own
+        if scope_dir:
             leftovers = []
             try:
-                leftovers = (cgroup_path(scope_unit) / "cgroup.procs").read_text().split()
+                leftovers = (scope_dir / "cgroup.procs").read_text().split()
             except OSError:
                 pass
             if leftovers:
@@ -3982,7 +4340,7 @@ def cmd_run(a) -> None:
     streak = failures_update(ad, name, ok=(outcome == "ok"))
     if kill_reason:
         journal_write(ad, name, "killed", f"{kill_reason}; ran for {dur_min:.0f}m with a {window_sec // 60}m window. Log: {logfile}")
-        summary_file = ad / "team" / name / "SUMMARY.md"
+        summary_file = sphere_dir(ad, name) / "SUMMARY.md"
         if summary_file.exists():
             append_text(summary_file, f"\n## {human()} · failed · system\nRun killed: {kill_reason}. Unfinished work may remain in the working tree; "
                                       f"the next run starts by checking state. Log: {logfile}\n")
@@ -3994,6 +4352,11 @@ def cmd_run(a) -> None:
             alert_auth_failure(ad, s, name, harness, logfile, tail)
         else:
             alert_run_failure(ad, s, name, a_def, harness, outcome, f"code {rc} after {dur_min:.0f}m", logfile, streak)
+    restored = worker_guard_restore(ad, name, guarded)
+    if restored:
+        journal_write(ad, name, "core-restored", f"the run changed {', '.join(restored)} in agents/workers/{name}/: these are "
+                      f"written by the worker's super ({worker_meta(ad, name)['super']}), so the text from before the run was put "
+                      f"back. A change is asked for with `artel worker send`. Log: {logfile}")
     commit_res = team_commit(ad, s, f"artel: {key} run {human()} · {outcome}")
     if commit_res.startswith("error"):
         journal_write(ad, name, "problem", f"user project directory commit failed: {commit_res}")
@@ -4439,7 +4802,7 @@ def schedule_rows(ad: Path, agents: dict, slots: dict, project: str, live: bool 
         kind = str(a_def.get("kind") or "scheduled")
         common = {"agent": name, "kind": kind, "harness": str(a_def.get("harness") or "claude"), "model": a_def.get("model"),
                   "effort": a_def.get("effort") or "medium", "enabled": a_def.get("enabled") is not False,
-                  "paused": int(failures.get(name, 0) or 0) >= FAILURE_STREAK_PAUSE and name != "super",
+                  "paused": int(failures.get(name, 0) or 0) >= FAILURE_STREAK_PAUSE and not is_manager(name),
                   "failures": int(failures.get(name, 0) or 0)}
         if kind == "service":
             rows.append({**common, "key": name, "task": None, "slot": None, "unit": unit_base(project, name)})
@@ -4634,9 +4997,20 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--type", help="plan-change | decision | problem | prompt-change | note | ...")
     sp.set_defaults(fn=cmd_journal)
 
-    sp = sub.add_parser("team", help="agent spheres")
+    sp = sub.add_parser("worker", help="workers: lasting agents in agents/workers/<name>/")
+    sp.add_argument("sub", choices=["init", "skill", "list", "show", "check", "send", "inbox"])
+    sp.add_argument("name", nargs="?", help="worker name (send: the recipient)")
+    sp.add_argument("text", nargs="?", help="skill: the skill name; send: the text or - for stdin")
+    sp.add_argument("--super", help="init: the worker's super (default: the artel worker; for it, the user)")
+    sp.add_argument("--adopt", nargs="?", const="", help="init: move the memory and identity of an agent of the earlier layout "
+                                                          "(team/<old>/, agent-<old>.md, skills/<old>/); default: the same name")
+    sp.add_argument("--done", help="inbox: move a processed message (id prefix, or all) to inbox/done/")
+    sp.add_argument("--agent", help="who acts (default $ARTEL_AGENT; without it, the user)")
+    sp.set_defaults(fn=cmd_worker)
+
+    sp = sub.add_parser("team", help="workers by their earlier name: init, status")
     sp.add_argument("sub", choices=["init", "status"])
-    sp.add_argument("name", nargs="?", help="agent name for init")
+    sp.add_argument("name", nargs="?", help="worker name for init")
     sp.add_argument("--since", help="for status: 24h | 2026-10-05T00:00 | mark:super")
     sp.add_argument("--agent", help="for status: only this agent; for init: creator")
     sp.add_argument("--full", action="store_true", help="for status: full SUMMARY entries")

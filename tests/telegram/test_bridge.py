@@ -1105,9 +1105,19 @@ class ProjectSettingsTest(ProjectTest):
         self.write_project_file("skills/reviewer/SKILL.md")
         self.assertEqual(tg.identity("reviewer"), (who, "skills/reviewer/SKILL.md"))
         self.assertIn("read skills/reviewer/SKILL.md and act as", tg.new_prompt(role))
+        self.write_project_file("agents/workers/reviewer/SKILL.md")
+        self.assertEqual(tg.identity("reviewer"), ("worker reviewer of project demo", "agents/workers/reviewer/SKILL.md"))
+        self.assertIn("read agents/workers/reviewer/SKILL.md and act as", tg.new_prompt(role))
         self.configure(bridge={"roles": {"reviewer": {"identity": "docs/reviewer.md", "who": "the reviewer"}}})
         self.assertEqual(tg.identity("reviewer"), ("the reviewer", "docs/reviewer.md"))
         self.assertIn("you are the reviewer: read docs/reviewer.md and act as", tg.new_prompt(role))
+
+    def test_default_responder_is_the_manager_of_the_layout(self):
+        self.assertEqual(tg.RESPONDER["role"], "super")   # setUp laid out skills/super: a project before workers
+        self.write_project_file("agents/workers/artel/SKILL.md")
+        self.configure()
+        self.assertEqual(tg.RESPONDER["role"], "artel")
+        self.assertEqual(tg.identity("artel"), ("worker artel of project demo", "agents/workers/artel/SKILL.md"))
 
     def test_channel_text_drops_title_and_project_lines(self):
         body = "Build is red\nproject demo · agent builder\n\nTwo tests fail.\nproject demo · agent builder"

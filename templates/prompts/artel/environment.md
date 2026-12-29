@@ -1,6 +1,6 @@
 ---
 name: artel/environment
-description: How the artel installer and super agent discover and maintain environment knowledge in environment.md: harnesses, models, subscriptions and quotas, the scheduler, communication channels, and container pitfalls.
+description: How the artel installer and artel worker discover and maintain environment knowledge in environment.md: harnesses, models, subscriptions and quotas, the scheduler, communication channels, and container pitfalls.
 ---
 
 # Environment (`agents/environment.md`)
@@ -33,7 +33,7 @@ with a date and source ("user said 2026-10-06", "artel quota 2026-10-06 08:00").
 passwords): only paths to the files where they are stored.
 
 ## When to update
-- The super agent checks CLI versions (`artel env`), quota snapshots, and the model list on every iteration. If
+- The artel worker checks CLI versions (`artel env`), quota snapshots, and the model list on every iteration. If
   anything changed, update the table and add a line to the change history.
 - Any new pitfall from agent entries that has occurred twice goes into the pitfalls section with a workaround.
 - A vendor policy or plan change (reported by the user or visible in limit errors) means updating the subscriptions

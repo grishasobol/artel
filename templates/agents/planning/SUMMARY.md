@@ -1,6 +1,6 @@
 # Work summary · {{PROJECT}}
 
-Owner: the super agent. Phase results from `team/*/SUMMARY.md` are collected here: what was done with evidence,
+Owner: the artel worker. Phase results from `team/*/SUMMARY.md` are collected here: what was done with evidence,
 which decisions were made, and where and why the work diverged from the plan. Completed phases are not rewritten
 after the fact; corrections are added as a separate dated line.
 

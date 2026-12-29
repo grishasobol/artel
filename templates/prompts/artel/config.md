@@ -5,22 +5,23 @@ description: How artel's agents/config.yaml works: the artel section with enviro
 
 # Configuration (`agents/config.yaml`)
 
-Only the super agent (and installer) edits this file. Sequence: `artel snapshot agents/config.yaml`, edit, record a
+Only the artel worker (and installer) edits this file. Sequence: `artel snapshot agents/config.yaml`, edit, record a
 `config-change` journal entry, run `artel register` (the dry run prints the next trigger for every timer and structural
 remarks), then `artel register --apply`. Inspect the structure with `artel schedule`: slots with load, agents with
 tasks, timers, and remarks. systemd keeps the schedule inside the container; runs go through
 `artel run <agent> [--task name]`.
 
 Separation of responsibility: `config.yaml` contains only when, where, with what, and with which task an agent runs.
-Who the agent is, what it knows, what it may do, and what each task means live in its identity
-`agents/agent-<name>.md` (module `artel/team-design`). Therefore editing an identity does not require re-registering timers.
+Who a worker is, what it knows, what it may do, and what each of its skills means live in its directory
+`agents/workers/<name>/` (module `artel/team-design`). Therefore editing a worker does not require re-registering
+timers. An entry without such a directory is a one-off agent (it needs a `prompt:`) or a script (`cmd:`).
 
 ## `artel` section
 Only environment facts needed by the script: `project`, `git.autocommit` (default `true`: after every completed
 timer run, `artel run` commits the user project, `agents/`, and submodule pointers under `src/`, under an interprocess
 lock so agents in different slots do not interfere; services and runs started by a prepare script are not committed),
 `channel.quiet_hours`, `channel.telegram.env_file`, `channel.telegram.dedicated_bot`, and `update`. All behavior
-lives in identities.
+lives in the workers' directories.
 
 `update` says what the `artel/` directory follows: `release` (default: the latest release of its origin, a tag
 `vMAJOR.MINOR.PATCH`), `branch:<name>` (the head of that branch of the origin), or `off` (nothing moves it; quote
@@ -52,7 +53,7 @@ and 14:30 and enter the queue; at 15:00 the second starts, and as soon as it exi
 starts without waiting for its own scheduled time. A repeated firing for a run that is already working or waiting is
 coalesced: the same run does not need to happen twice in a row. Different tasks of one agent have independent queues.
 See what happened to a slot with `artel slot <name> --history 20`: waits (`waited_sec`), window overruns, kills by the
-limit, and removals by `max_wait`. The super agent uses this history and the load in `artel schedule` to decide where
+limit, and removals by `max_wait`. The artel worker uses this history and the load in `artel schedule` to decide where
 to split slots and where to move `window` and `hard_limit`.
 
 How many slots. `artel schedule` counts the number of runs per day and the sum of windows for each slot; if all
@@ -62,7 +63,7 @@ or a worktree in `scratch/`. Agents in different slots that still need to commit
 `artel lock <repository> -- git …`.
 
 ## `agents` section
-The key is the agent name (Latin letters; it is also the name of `team/<name>/` and the unit suffix
+The key is the agent name (Latin letters; it is also the name of `workers/<name>/` and the unit suffix
 `artel-<project>-<name>`).
 
 | field | default | meaning |
@@ -72,12 +73,13 @@ The key is the agent name (Latin letters; it is also the name of `team/<name>/` 
 | `model`, `effort` | — / `medium` | model and depth; `xhigh`/`max` for agy collapse to `high` (agy effort is built into the model name) |
 | `slot` | none | slot name; without a slot, the run starts immediately and the window and limit come from the agent fields |
 | `schedule` | every hour | systemd OnCalendar string, or `{at: "00:00"}`, or `{days, from, to, every}` |
-| `task` | — | task name from the identity's "Tasks" section for this agent's runs (one timer) |
+| `task` | — | name of the worker's skill (`skills/<task>/SKILL.md`) for this agent's runs (one timer) |
 | `tasks` | — | several tasks: `name → run fields`; each gets its own `artel-<project>-<agent>.<task>` timer |
 | `window`, `hard_limit`, `max_wait` | from slot | override for this agent or task |
 | `prepare` | — | command before queueing: code 0 means work (stdout → `{{PREPARE}}`), code 3 means no work, anything else is an error |
 | `prepare_timeout` | `10m` | prepare script limit |
-| `prompt` | assembled from identity and task | initial prompt with substitutions; usually not needed |
+| `prompt` | assembled from the worker and the task | initial prompt with substitutions; usually not needed |
+| `run_as` | — | a permission applied by the worker's super: the run belongs to this unix user (`sudo -n -u`, only `ARTEL_*` and the entry's `env` cross over); its home, harness login and file rights are prepared beforehand |
 | `session` | `fresh` | `continue` continues the previous harness session (ID stored in `state/sessions.json`) |
 | `cwd` | slot `dir` or user project directory | working directory |
 | `env` | — | environment variables for the run, such as `CLAUDE_CODE_AUTO_COMPACT_WINDOW` |
@@ -87,10 +89,11 @@ The key is the agent name (Latin letters; it is also the name of `team/<name>/` 
 | `remote_control`, `name`, `system_prompt_file`, `max_budget_usd`, `agent` | — | command assembly details: see below (`max_turns` is no longer accepted by claude) |
 
 ### Tasks
-A task is a named unit of work described in the agent identity (the "Tasks" section: what to do, the done criterion,
-and artifacts). In configuration, the task is only named and scheduled.
-- One task: `task: review` plus a normal `schedule`. Run: `artel run reviewer`; the default prompt says "work on task
-  `review`".
+A task is a named unit of work: a skill of the worker (`agents/workers/<name>/skills/<task>/SKILL.md`: what to
+do, the done criterion, and artifacts; `artel worker skill <name> <task>`). In configuration, the task is only
+named and scheduled.
+- One task: `task: review` plus a normal `schedule`. Run: `artel run reviewer`; the default prompt says "do your
+  skill `review`". A task without a skill file of that name is described in the worker's core prompt.
 - Several tasks with different schedules:
   ```yaml
   builder:
@@ -98,20 +101,21 @@ and artifacts). In configuration, the task is only named and scheduled.
     model: gpt-5.6-luna
     slot: main
     tasks:
-      implement: { schedule: { from: "01:00", to: "09:00", every: 1h }, prepare: agents/team/builder/prepare.sh }
+      implement: { schedule: { from: "01:00", to: "09:00", every: 1h }, prepare: agents/workers/builder/prepare.sh }
       cleanup:   { schedule: { at: "10:00" }, window: 20m }
   ```
   Task fields override agent fields: `schedule`, `prepare`, `prepare_timeout`, `prompt`, `window`, `hard_limit`,
-  `max_wait`, `session`, `env` (merged), and `enabled`. Harness, model, slot, and identity are shared by all tasks
+  `max_wait`, `session`, `env` (merged), and `enabled`. Harness, model, slot, and the worker are shared by all tasks
   of an agent. Units: `artel-<project>-builder.implement.timer`, `artel-<project>-builder.cleanup.timer`; manual
   run `artel run builder --task cleanup` (without `--task` when there are multiple tasks, the command refuses).
 - Without `task` and `tasks`, the default prompt asks the agent to take the next unfinished task from
-  `team/<name>/PLAN.md`.
+  `workers/<name>/PLAN.md`.
 
-Default prompt: "You are agent <name> of project <project> in the artel system. Your identity is
-agents/agent-<name>.md; it contains everything: who you are, how to work, what you know, what you can do, and what
-tasks exist. Read it and the artel charter `artel/charter.md`, then work on task `<task>` from the identity's "Tasks"
-section. Window ends at …, budget … minutes, hard limit ends at …" plus "Prepare data: {{PREPARE}}" if there is a
+Default prompt: "You are worker <name> in project <project> of the artel system; this is a run, not a live session.
+Your identity is the directory agents/workers/<name>/: read SKILL.md there and what it names (core.md,
+permissions.md, self.md, STATE.md, PLAN.md), and artel/charter.md. [Your inbox holds N unprocessed message(s) …]
+Then do your skill `<task>` (agents/workers/<name>/skills/<task>/SKILL.md). Window ends at …, budget … minutes,
+hard limit ends at …" plus "Prepare data: {{PREPARE}}" if there is a
 `prepare` script. Use a custom `prompt` only for parameters of a particular run (mode, item-count limit).
 
 Substitutions in `prompt`: `{{TASK}}`, `{{WINDOW_END}}` (HH:MM at the end of the window from the actual start),
@@ -155,7 +159,7 @@ Substitutions in `prompt`: `{{TASK}}`, `{{WINDOW_END}}` (HH:MM at the end of the
 Task selection (`--task`, otherwise `task`, otherwise the sole item in `tasks`), prepare script, slot queue,
 substitutions, harness launch, log at `agents/state/logs/<agent>/<date>[_<task>].log`, hard limit (SIGTERM, then
 SIGKILL of the entire group after 30 s), entry in `state/slots/<slot>/history.jsonl`, a journal and
-`team/<agent>/SUMMARY.md` entry with status `failed` when killed, one record in `state/runs.jsonl`, and a commit
+`workers/<name>/SUMMARY.md` entry with status `failed` when killed, one record in `state/runs.jsonl`, and a commit
 of the user project. `artel run <agent> [--task name] --dry-run` shows the command and substitutions without
 starting it.
 

@@ -49,9 +49,10 @@ same bot steals messages. A second bridge of the same project exits with code 1 
   new model run.
 
 ## Responder
-The default profile is `bridge.responder` (`harness: claude`, `model: opus`, `effort: high`, `role: super`). The
-role is an agent of the project: the responder is told to read its identity (`bridge.roles.<role>.identity`,
-otherwise `skills/<role>/SKILL.md`, otherwise `agents/agent-<role>.md`) and to format the answer by the prompt
+The default profile is `bridge.responder` (`harness: claude`, `model: opus`, `effort: high`, `role: artel`). The
+role is a worker of the project: the responder is told to read its identity (`bridge.roles.<role>.identity`,
+otherwise `agents/workers/<role>/SKILL.md`, otherwise `skills/<role>/SKILL.md` or `agents/agent-<role>.md` of
+the earlier layout) and to format the answer by the prompt
 module `artel/telegram`. It runs in the project root with the environment `artel run` gives an agent
 (`ARTEL_AGENT=<role>`, `ARTEL_LIVE=telegram`), with full permissions inside the container, for at most
 `bridge.timeout` (20 minutes). Its final text is the answer; it must not send it again with `artel notify`.
