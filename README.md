@@ -91,6 +91,7 @@ project's own repositories under `src/`.
 README.md, charter.md, todo.md        overview, the agents' charter, the work plan of artel itself
 CHANGELOG.md                          release notes, read by the artel worker of a running project after an update
 .agents/skills/artel-create/          the installer skill; .claude/.codex/.opencode/skills link to it
+.agents/skills/artel-dev/             the skill for developing artel itself; .claude/skills links to it
 docs/install.md                       installer instruction (quiz) and a description of the artel worker
 docs/harness-auth-guide.md            how to log the four harnesses in automatically inside the container
 docs/channel.md, docs/research/       the file protocol with the concierge session; a survey of comparable systems

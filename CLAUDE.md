@@ -29,6 +29,8 @@ what a developer needs and cannot derive from them.
   out before workers, and `sphere_dir()` finds memory in either layout.
 - `.agents/skills/artel-create/` · the installer skill; `.claude`, `.codex` and `.opencode` hold symlinks to
   it. Edit the canonical copy only.
+- `.agents/skills/artel-dev/` · the skill for developing artel itself (checks, verification, releases);
+  `.claude/skills` holds a symlink to it, because Claude Code does not read `.agents/skills`.
 - `docs/install.md` · part 1 is the installer's step-by-step script, part 2 describes the artel worker.
   The `artel-create` skill reads it in full, so its section numbers are referenced from the skill and from
   `README.md`.
@@ -59,29 +61,10 @@ what a developer needs and cannot derive from them.
   not step lists; evidence means a command and its output, a commit or a path.
 
 ## Checks
-Run on any machine (macOS is fine) before every commit:
-```
-python3 -m py_compile bin/artel bin/artel-tg
-bash -n install/*.sh install/inside/*.sh
-bin/artel help >/dev/null
-git ls-files | xargs grep -lE "[А-Яа-яЁё]"      # expect: README.md only
-bash tests/telemetry-smoke.sh                   # run records: `artel run` with saved harness logs and a stub
-bash tests/consilium-smoke.sh                   # consilium driver with mock participants
-bash tests/update-smoke.sh                      # artel update against a local origin with release tags
-bash tests/telegram-smoke.sh                    # the Telegram bridge against a fake Bot API and stub harnesses
-bash tests/worker-smoke.sh                      # workers: init, skills, links, hierarchy and grants, inbox, guard, adoption
-```
-The smoke tests need only python3 and git and spend no quota; where PyYAML is missing, `tests/lib-no-pyyaml/` stands in
-for it (the test config is JSON).
-The behavioural check needs a Linux host because `artel` depends on `systemd --user`, Incus and the four
-harnesses. The mock used so far (todo.md step 01-13): clone, create an empty project directory, export
-`ARTEL_AD` to its `agents/`, then run `artel init`, `artel prompts`, `artel skills --apply`, `artel worker init
-<name>`, `artel run <agent> --dry-run`, `artel schedule`, `artel register` without `--apply`, `artel cheatsheet`,
-and confirm that nothing generated contains Cyrillic. A reproducible `tests/smoke.sh` for this is open
-work (todo.md step 04-03); when it exists, run it instead and cite its output.
-
-A change to `bin/artel` that is meant to be string-only (translation, wording) is verified by comparing the
-AST modulo string literals; a change in logic needs the mock run.
+The procedures of a change live in the `artel-dev` skill (`.agents/skills/artel-dev/SKILL.md`): the checks before
+every commit, how a string-only change and a change in logic to `bin/artel` are verified, and cutting a release.
+Load it before committing; a harness that does not offer it as a skill reads the file. The checks need only
+python3 and git and spend no quota; the behavioural mock needs a Linux host.
 
 ## Working with the plan
 - `todo.md` is the plan of this repository and follows the `artel/plan` module: phases with success
@@ -106,10 +89,7 @@ AST modulo string literals; a change in logic needs the mock run.
   what a running project sees (the command, the charter, a prompt module, a skill template, a project template,
   the install scripts) adds a line to `## Unreleased`: what changed and what a project may want to do about it.
   Research reports, plan edits and tests need no line.
-- Cutting a release, only when the user asks: rename `## Unreleased` to `## vX.Y.Z · <date>` and open a new empty
-  `## Unreleased`, run the checks, commit, `git tag -a vX.Y.Z -m vX.Y.Z`, push `main` and the tag, then
-  `gh release create vX.Y.Z --title vX.Y.Z --notes-file <that section>`. The released commit must pass
-  `bash tests/update-smoke.sh`: a release whose command does not start is rolled back by every installation.
+- Cutting a release happens only when the user asks; the `artel-dev` skill states when it is done.
 
 ## Git
 - `main` is the only branch; history starts at the public initial commit. Do not rewrite it.
