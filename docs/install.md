@@ -178,9 +178,15 @@ replaced with a token. Details and risks (codex subscription login eventually ex
 `docs/harness-auth-guide.md`. If a login does expire, `artel run` will write to the user's channel how to fix it
 as soon as the first agent fails at login.
 
-Telegram is optional: inside, use `~/.config/artel/<name>.telegram.env` with the lines `ARTEL_TG_TOKEN=` and
-`ARTEL_TG_CHAT_ID=` (the path is set in `agents/config.yaml`). If Telegram is the only channel, set
-`dedicated_bot: true` in `config.yaml` and disable the concierge (`concierge.enabled: false`).
+Telegram is optional: inside, use `~/.config/artel/<name>.telegram.env` (mode 600) with the lines
+`ARTEL_TG_TOKEN=` and `ARTEL_TG_CHAT_ID=` (the path is set in `agents/config.yaml`). The user creates the bot in
+@BotFather and presses Start in it, otherwise the bot cannot write to them. With a token alone agents can only send
+messages and wait a few minutes for an answer to a question; what the user writes at any other time is read by
+nobody. So when Telegram is a channel the user will write to, enable the bridge in `config.yaml`: `dedicated_bot:
+true` and `agents.telegram.enabled: true` (a service that reads the bot, answers the user with a responder and
+delivers `artel notify` / `artel ask`; [telegram.md](telegram.md)). If Telegram is the only channel, also disable
+the concierge (`concierge.enabled: false`). A bot serves one project: a second reader of the same bot steals its
+messages.
 
 **Secrets on the host.** After transfer, `~/.config/artel/<name>/` on the host still contains `auth.json` with
 tokens and, if prepared there, `<name>.telegram.env` with the bot token. The container no longer needs them. Offer
@@ -198,7 +204,8 @@ leave them.
    quota share and time windows as stated by the user, communication channels, and quiet hours. Edit via `incus
    file pull`, edit on the host, `incus file push` and the same `chown`. Helper module:
    `templates/prompts/artel/environment.md`.
-3. **config.yaml.** In `agents/config.yaml`: `channel.quiet_hours`, Telegram, `harness`/`model` for `super`
+3. **config.yaml.** In `agents/config.yaml`: `channel.quiet_hours`, Telegram (`dedicated_bot`, the `telegram`
+   bridge service and its responder, step 5), `harness`/`model` for `super`
    (choose from those logged in; default to claude opus) and for `concierge` (the concierge requires Claude; if
    Claude is unavailable, disable it with `enabled: false`). Do not touch the schedule or worker agents: that is
    the super agent's job.
@@ -224,6 +231,9 @@ container and talk to anyone.
    - `agents/rules.md` and `agents/planning/ROADMAP.md` exist and are filled in, not templates;
    - `artel schedule` lists the agents and `systemctl --user list-timers 'artel-*'` shows their next runs;
    - the concierge service is active when enabled: `systemctl --user is-active artel-<name>-concierge`;
+   - the Telegram bridge is active when enabled (`systemctl --user is-active artel-<name>-telegram`), its log
+     `agents/state/logs/telegram-bridge.log` shows `poll-result`, and a message the user sends to the bot gets
+     an answer: ask them to send one;
    - `artel slot main` is free and the super log ends without an error; `artel env` prints no `WARNING`.
    If the run failed (a login, a quota, a missing tool), fix the cause and run it again (`artel run super
    --force` after three failures). Never hand over a container whose schedule is empty.

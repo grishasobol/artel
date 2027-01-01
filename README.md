@@ -37,6 +37,8 @@ to the user through a channel. The user becomes a rare but important participant
   the prompt library and project knowledge. The run prompt only names the task.
 - **Concierge session.** A permanent Claude Code session in remote-control mode inside the container: the
   channel between the agents and the user.
+- **Telegram bridge.** Optional service (`artel tg bridge`): the only reader of the project's bot. The user
+  writes to the bot and an agent answers in a session; reports and questions of the agents arrive there too.
 
 ## What it looks like for the user
 1. Clone this repository on a Linux machine that stays on.
@@ -82,7 +84,9 @@ CHANGELOG.md                          release notes, read by the super agent of 
 docs/install.md                       installer instruction (quiz) and a description of the super agent
 docs/harness-auth-guide.md            how to log the four harnesses in automatically inside the container
 docs/channel.md, docs/research/       the file protocol with the concierge session; a survey of comparable systems
+docs/telegram.md                      the Telegram bridge: sessions, responder, commands, settings, diagnostics
 bin/artel                             the CLI (python3 + PyYAML): init, link, run, register, quota, notify, ask, …
+bin/artel-tg                          the Telegram bridge and its command line (python3 stdlib), run as `artel tg`
 install/provision-base.sh             the artel-base image (inside: install/inside/provision.sh)
 install/artel-up.sh                   the project container: mounts, GPU, noVNC, artel clone at the latest
                                       release, artel init
@@ -155,8 +159,9 @@ or at any later time; such decisions go into `goal.md` or `agents/rules.md` and 
 The core (slot and timer runs, super agent iterations, the concierge session as a service, the quota snapshot
 of four harnesses, the channel through the concierge) has been used in production on one user project. The
 current layout (artel and `agents/` as submodules, `skills/` with symlinks, `/artel-create` on the host,
-`/super`, `auth.json`) has been exercised on a live container. Not yet verified: `ask` through Telegram with a
-live bot; OpenRouter balance probes with a live key; DeepSeek, Moonshot and Copilot quota probes are written
+`/super`, `auth.json`) has been exercised on a live container. The Telegram bridge was ported from a bridge
+that served one user project; the port is covered by offline tests only. Not yet verified: `ask` through
+Telegram with a live bot; OpenRouter balance probes with a live key; DeepSeek, Moonshot and Copilot quota probes are written
 from provider documentation. Open work and known defects: `todo.md`.
 
 ## License

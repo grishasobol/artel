@@ -66,6 +66,8 @@ snapshot/history and the "2-3 reversible changes per iteration" rule.
   (since 2026-11-13; skill, driver and mock test done, checks on a Linux installation open)
 - [ ] 14 · Run guards and on-demand context ported from OpenHands: repetition guard, token budget and spend
   by model, path-scoped modules, failover harness, recipe for external events
+- [~] 15 · Telegram bridge, workers and the partner, ported from a running project (since 2026-12-29; the
+  bridge done with offline tests, a live check open)
 
 ### Phase 1 · Publication readiness
 Goal: every file in the repository is in English, consistent with the others, free of personal data and of
@@ -700,6 +702,39 @@ Steps:
       filter that exits 3 when nothing matched, and a spool directory under `watch_paths` (08-01) for pushes
       delivered from outside; no webhook server in the container. Done when: grep finds the section and the
       template `config.yaml` has a commented example of each.
+
+### Phase 15 · Telegram bridge, workers and the partner
+Goal: what one running project grew for itself over two months becomes the default of artel: a two-way Telegram
+channel, workers as lasting agents with a directory, a core prompt, permissions, a self prompt and skills, and
+the partner, a worker that acts together with the user.
+Source: the user's request of 2026-12-29 and the scripts of that project (read, not copied: its texts were in
+the user's language and tied to its paths).
+Success criteria:
+- A user message to the project's bot is answered by an agent process, and `artel ask` receives the user's
+  reply through the same bot, with one reader of the bot.
+- Offline tests cover the bridge without Telegram and without a harness.
+Steps:
+- [x] 15-01 · lead · Telegram bridge `bin/artel-tg` (`artel tg bridge | send | sessions | show | inbox |
+      restart`): sessions as reply chains, a responder with an agent identity on claude, codex or agy, model
+      choice by the first words, attachments, albums, file-channel delivery of `artel notify`/`artel ask` with
+      the reply written back, limit notice with quota windows, recovery after a crash, Telegraph articles.
+      `bin/artel`: `artel tg`, `route()` sends everything through the file channel while `channel/bridge.alive`
+      is fresh, `stop_timeout` of a service agent. Templates: `telegram` service agent and `bridge:` settings in
+      `config.yaml`, module `artel/telegram`; `docs/telegram.md`.
+      Evidence: `bash tests/telegram-smoke.sh` → `all 75 checks passed` (64 ported from the project's suite, 11
+      new, among them `artel channel reply` and `artel journal` through the real command). Mock project
+      (`artel init --force` in an empty directory, `telegram.enabled: true`): `artel register` lists `telegram:
+      service`, the rendered unit has `TimeoutStopSec=75` (concierge `20`), `artel notify --via telegram` with a
+      fresh `bridge.alive` prints `queued on the file channel (the Telegram bridge delivers it)`.
+      Executors: the port of the suite was given to a claude sonnet sub-agent (high effort) with the list of
+      differences between the old and the new program; it finished in one pass (6 minutes) and reported one real
+      defect the old program shared: a bare `#N` as the answer to a pending request passed an empty text, the
+      channel command refused it and the update was redelivered forever. Fixed, with a test.
+      Left out of the port on purpose: responder login through a claude.ai session with account connectors and
+      a browser extension, per-role tutors, a session profile for sessions older than profiles.
+- [ ] 15-02 · lead · The bridge against a live bot in a container: a user message answered, `artel ask` answered
+      by a Telegram reply, a restart with `artel tg restart`, a stop within `stop_timeout`. Closes 03-01.
+- [ ] 15-03 · lead · An opencode responder (the bridge runs claude, codex and agy only).
 
 ## Deferred and cancelled
 | item | reason |

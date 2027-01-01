@@ -36,6 +36,8 @@ this is an agreement that the super agent monitors through the journal and histo
   task and ends by writing to its `SUMMARY.md`.
 - **Concierge session.** A persistent Claude Code session in remote-control mode: it passes messages to the
   user and returns their answers.
+- **Telegram bridge.** Where a project enables it, a service that alone reads the project's bot: it delivers the
+  same messages and answers to the user's chat, and starts an agent process to answer what the user writes.
 - **Runner.** `systemd --user` timers from `config.yaml` (`artel register`) invoke `artel run <agent>`:
   a prepare script, a slot queue (agents in one slot run sequentially), a window in the prompt, a hard limit
   with termination and a journal entry, and a commit of `agents/` after the run.

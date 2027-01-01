@@ -1,6 +1,6 @@
 ---
 name: artel/channel
-description: How artel agents communicate with the user: when it is allowed, the two request types (message and question with waiting), format, the artel notify and artel ask commands, handling rejection and no answer, and quiet hours.
+description: How artel agents communicate with the user: when it is allowed, the two request types (message and question with waiting), format, the artel notify and artel ask commands, who delivers them (the concierge session, the Telegram bridge, or Telegram directly), handling rejection and no answer, and quiet hours.
 ---
 
 # User channel
@@ -8,17 +8,27 @@ description: How artel agents communicate with the user: when it is allowed, the
 The user's time is the system's most expensive resource. A request is justified when the question cannot be resolved
 from `goal.md`, `planning/`, `environment.md`, the journal, and common sense, and when the answer changes the work.
 
-## Two channels
-- **Claude concierge session (`claude`).** File channel `agents/channel/`: the agent puts the request in the inbox,
-  the concierge reviews it, shows it to the user, and writes the answer to the outbox. The concierge may reject an
-  unclear request.
-- **Telegram (`telegram`).** Direct delivery to the user's chat. Questions through Telegram are possible only if a
-  bot is dedicated to artel (`channel.telegram.dedicated_bot: true`).
+## Who delivers a request
+`artel notify` and `artel ask` are the same commands in every project; what stands behind them is the project's choice.
+- **File channel `agents/channel/`.** The agent's request goes into the inbox and the answer comes back in the
+  outbox. One of two readers serves it:
+  - the **Claude concierge session**: it reviews the request, shows it to the user, writes the answer, and may
+    reject an unclear request;
+  - the **Telegram bridge** (`artel tg bridge`, a service): it sends the request to the user's chat as a new
+    session and writes the user's reply (a Telegram reply to that message, or `#N text`) into the outbox. While
+    the bridge runs, it alone reads the bot, so everything, `--via telegram` included, goes through it.
+- **Telegram directly**, when neither reader runs: the message is sent to the chat by the command itself. A
+  question then needs a bot dedicated to artel (`channel.telegram.dedicated_bot: true`); the user answers with a
+  reply to the question or a message marked `#qXXXX`, and `--any-reply` accepts any message after the question.
 
-Without `--via`, the script chooses the concierge if it is alive, otherwise Telegram; for `ask`, Telegram is possible
-only with `dedicated_bot: true`, otherwise exit code 2 (configuration error). Explicitly: `--via claude|telegram`.
-Telegram accepts a reply to the question or a message marked `#qXXXX`; `--any-reply` accepts any message after the
-question.
+Without `--via`, the script takes the file channel when a reader is alive, otherwise Telegram; with no channel for
+a question the exit code is 2 (configuration error). Explicitly: `--via claude|telegram`.
+
+With the bridge the user can also write first: a message that is not a reply opens a session with a responder, a
+harness process with an agent identity (by default the super agent's), so the user's words do not wait for a
+timer run. What the user decided there is in the journal and in that agent's files; the exchange itself is read
+with `artel tg sessions` and `artel tg show N`. The format of anything the user reads in Telegram: module
+`artel/telegram`.
 
 ## Two request types
 1. **Message** — no waiting. A report, warning, or fact. Work can finish after sending it.
@@ -63,5 +73,5 @@ Length: short enough to read on a phone in 20 seconds. Put details in your SUMMA
 - Do not repeat the same question more than once a day. If there is no answer, that is also an answer: act according
   to `--default` and leave the question for the super agent in your `STATE.md`.
 - During quiet hours, `ask` without `--urgent` is not made (code 125), while `notify` is delivered quietly (Telegram
-  without sound, to the concierge's inbox). Do not ask during quiet hours without `--urgent` unless it is urgent by
+  without sound, directly or through the bridge; to the concierge's inbox). Do not ask during quiet hours without `--urgent` unless it is urgent by
   the criteria in `goal.md`.

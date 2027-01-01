@@ -1,0 +1,1746 @@
+#!/usr/bin/env python3
+"""
+artel-tg — the Telegram bridge of an artel project and its command line. Python stdlib only; the project
+configuration is read through the artel command that lives next to this file.
+
+Usage: artel tg <command> [arguments]
+
+  bridge     run the bridge: the only reader of the project bot (getUpdates). Sessions are reply chains. A user
+             message is answered by a responder, a harness process with an agent identity; requests of
+             `artel notify` and `artel ask` are taken from the file channel, delivered to Telegram, and the user's
+             replies are written back. Runs as a service: agents.telegram in agents/config.yaml
+  send       send a message: TEXT or - for stdin; --agent, --session N | --new, --reply-to ID, --photo, --doc,
+             --article TITLE (Telegraph), --caption, --silent, --model, --effort
+  sessions   list sessions [--last N]
+  show N     print the transcript of session N
+  inbox      user messages that have no answer yet
+  restart    restart the bridge service once no responder is running and check that it polls again
+
+Settings: artel.channel.telegram in agents/config.yaml (env_file with ARTEL_TG_TOKEN and ARTEL_TG_CHAT_ID, and
+bridge: responder, timeout, models, commands, roles, strings, claude_args, mcp_config, env). State: agents/channel/tg/
+(private, outside git). Details: docs/telegram.md in the artel repository.
+"""
+import argparse
+from collections import OrderedDict
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import fcntl
+import html
+import json
+import mimetypes
+import os
+from pathlib import Path
+import queue
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+ARTEL = Path(__file__).resolve().with_name("artel")   # the artel command: configuration, journal, channel replies
+CLI = None            # the artel command loaded as a module (configure); absent in tests
+ROOT = AD = STORE = LOG = None   # project root, agents/, agents/channel/tg, the bridge log: set by configure()
+PROJECT = ""
+SECTION = {}          # the artel section of agents/config.yaml
+SETTINGS = {}         # artel.channel.telegram.bridge of agents/config.yaml
+AGENTS = {}           # agents of agents/config.yaml: model and effort for message footers
+CREDENTIALS = (None, None)   # bot token and chat id; never printed
+# The default responder of a new session. A profile (harness, model, effort, role) is chosen by the first message of
+# a session and stored in sessions.json (`responder`); a started session keeps it.
+RESPONDER = {"harness": "claude", "model": "opus", "effort": "high", "role": "super"}
+# A word at the start of the first message → (harness, model). Product names (claude, codex, chatgpt) are absent on
+# purpose: an ordinary message may start with one. Project words: bridge.models in config.yaml (`word: harness/model`,
+# `word: null` removes a default).
+MODEL_WORDS = {
+    "opus": ("claude", "opus"), "fable": ("claude", "fable"), "sonnet": ("claude", "sonnet"), "haiku": ("claude", "haiku"),
+    "gpt": ("codex", "gpt-6.1-sol"), "sol": ("codex", "gpt-6.1-sol"), "astra": ("codex", "gpt-6-astra"),
+    "luna": ("codex", "gpt-6-luna"), "terra": ("codex", "gpt-6.1-terra"),
+    "gemini": ("agy", "gemini-4-hydrogen"),
+}
+DEFAULT_MODEL_WORDS = dict(MODEL_WORDS)
+MODEL_SLUGS = (("gpt-", "codex"), ("gemini-", "agy"), ("claude-", "claude"))   # a full model name is accepted too
+MENU_WORDS = ("opus", "fable", "sonnet", "gpt", "gemini")   # bot menu: one command per word (bridge.commands)
+EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
+HARNESS_EFFORTS = {"claude": EFFORTS[:5], "codex": EFFORTS, "agy": EFFORTS[:4]}   # above the harness ceiling → its maximum
+PROVIDERS = {"claude": "Claude", "codex": "ChatGPT", "agy": "Gemini"}
+DIRECTIVE_WORD = re.compile(r"\s*[/@!]?([A-Za-z][\w.\-]*)(?:\s*[:,;]|\s+[—–-](?=\s))?\s*")
+# A subscription limit refusal in the harness error text (not "context limit reached": that is not a quota).
+LIMIT = re.compile(
+    r"usage limit|hit your (?!context)[\w’' ]{0,40}limit|(?:session|weekly|spend|fable|opus|sonnet|rate|usage credit) limit reached"
+    r"|out of (?:extra )?usage|usage credits|rate[ _-]?limit|resource[ _]exhausted|quota|too many requests"
+    r"|(?<!\d)429(?!\d)|credit balance", re.I)
+# The same refusal returned as an ordinary short "answer" of the model (some harness versions do that).
+LIMIT_ANSWER = re.compile(r"\s*(?:you['’]ve hit your (?!context)[\w ]{0,40}limit|(?:claude (?:ai )?)?usage limit reached"
+                          r"|you['’]re out of (?:extra )?usage)", re.I)
+RESPONDER_TIMEOUT = 20 * 60   # bridge.timeout
+RESPONDER_KILL_GRACE = 30
+POLL_TIMEOUT = 25
+CHANNEL_INTERVAL = 3
+TYPING_INTERVAL = 5
+ALIVE_INTERVAL = 30
+TEXT_LIMIT = 4096
+CAPTION_LIMIT = 1024
+FILE_LIMIT = 20 * 1024 * 1024  # Bot API getFile ceiling
+ALBUM_HOLD = 4  # seconds to wait for the remaining messages of a media group
+FILE_KINDS = ("document", "photo", "video", "animation", "audio", "voice", "video_note", "sticker")
+REPLY_FULL = 4096     # a replied-to message is quoted to the responder in full (one Telegram message)
+REPLY_OWN = 600       # ...unless the resumed model session wrote it itself: the beginning is enough to identify it
+BRIDGE_AGENT = "bridge"   # author of answers produced without a model (/help, /sessions, routing hints)
+SERVICE_AGENT = "telegram"   # the bridge's name in agents/config.yaml, in the journal and in its unit
+DIRECT = re.compile(r"\s*#(\d+)(?:[\s:.,]+|$)")
+NO_TEXT = "[Message without text]"
+# Texts the user reads. A project replaces any of them in bridge.strings (for example, with its user's language).
+DEFAULT_STRINGS = {
+    "help": ("A new message opens a new session: {role} on {model} {effort}. The model and effort are chosen by the "
+             "first words of the first message: \"gpt text\", \"gemini xhigh text\", \"fable max text\", \"sonnet\", "
+             "\"xhigh text\". Models: {words}; a full model name works too. Effort: low, medium, high, xhigh, max. "
+             "A started session keeps its model. A reply to a message continues its session, and a quoted fragment "
+             "is passed to the agent. \"#N text\" without a reply goes to session N. /sessions lists the sessions."),
+    "session_opened": "Session #{number} is open: {role} · {model} · {effort}. Send your message as a reply to this one.",
+    "unknown_session": "There is no session #{number}; the message was not passed to an agent. Sessions: /sessions.",
+    "no_sessions": "No sessions yet",
+    "session_row": "#{number} · {role} · {created} · last {last} · {author}",
+    "responder_failed": "The responder failed: {reason}; log {log}",
+    "footer": "— session #{number}",
+    "command_new": "New session: {model} ({provider})",
+    "command_sessions": "List of sessions",
+    "command_help": "How to choose the model and effort, how to continue sessions",
+    "limit_title": "⚠️ **Limit reached: {model} ({provider})**",
+    "limit_short": ("**In short:** there is no answer: {provider} refused the request because of the subscription limit. "
+                    "Your message is kept in session #{number}."),
+    "limit_action": ("❓ **From you**\n1. **Choose how to continue.** A reply to this message after the limit resets "
+                     "continues the session on {model}. A new message that starts with {alternatives} opens a session "
+                     "on another model."),
+    "limit_heading": "📊 **Limits**",
+    "limit_service": "Service answer",
+    "limit_snapshot": "snapshot {time}",
+    "or": "or",
+    "week": "week",
+    "hours": "{n} h",
+    "minutes": "{n} min",
+    "window": "window",
+    "resets": "resets {time}",
+    "restart_ok": "**The Telegram bridge has been restarted.**",
+    "restart_failed": ("⚠️ **The Telegram bridge did not start after the restart.** Incoming messages are not being "
+                       "read now; open a session in the container."),
+}
+STRINGS = dict(DEFAULT_STRINGS)
+
+
+def say(key, **values):
+    """A user-facing text by key, with the project's override; an override with an unknown placeholder is ignored."""
+    try:
+        return STRINGS[key].format(**values)
+    except (KeyError, IndexError, ValueError):
+        return DEFAULT_STRINGS[key].format(**values)
+
+
+def artel_cli():
+    """The artel command as a module: project discovery, configuration, credentials, child environment."""
+    import importlib.util
+    from importlib.machinery import SourceFileLoader
+    loader = SourceFileLoader("artel_cli", str(ARTEL))
+    spec = importlib.util.spec_from_loader("artel_cli", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def seconds(spec, default):
+    match = re.fullmatch(r"\s*(\d+)\s*([smh]?)\s*", str(spec or ""))
+    return int(match[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[match[2]] if match else default
+
+
+def configure(ad=None, config=None):
+    """Bind the module to a project: paths, bridge settings, responder profile, texts. Without arguments the project
+    is found and read through the artel command; tests pass a directory and a parsed configuration."""
+    global CLI, ROOT, AD, STORE, LOG, PROJECT, SECTION, SETTINGS, AGENTS, CREDENTIALS, RESPONDER, MODEL_WORDS, STRINGS, RESPONDER_TIMEOUT
+    if config is None:
+        CLI = artel_cli()
+        ad = Path(ad) if ad is not None else CLI.find_ad()
+        config, section = CLI.load_cfg(ad)
+        CREDENTIALS = CLI.tg_creds(section)
+    AD = Path(ad)
+    ROOT = AD.parent
+    STORE = AD / "channel/tg"
+    LOG = AD / "state/logs/telegram-bridge.log"
+    section = SECTION = config.get("artel") or {}
+    PROJECT = str(section.get("project") or ROOT.name)
+    SETTINGS = (((section.get("channel") or {}).get("telegram") or {}).get("bridge") or {})
+    AGENTS = config.get("agents") or {}
+    RESPONDER = {"harness": "claude", "model": "opus", "effort": "high", "role": "super"}
+    RESPONDER.update({key: str(value) for key, value in (SETTINGS.get("responder") or {}).items() if key in RESPONDER and value})
+    MODEL_WORDS = dict(DEFAULT_MODEL_WORDS)
+    for word, target in (SETTINGS.get("models") or {}).items():
+        if not target:
+            MODEL_WORDS.pop(str(word).lower(), None)
+        elif "/" in str(target):
+            MODEL_WORDS[str(word).lower()] = tuple(str(target).split("/", 1))
+    STRINGS = {**DEFAULT_STRINGS, **{key: str(value) for key, value in (SETTINGS.get("strings") or {}).items() if key in DEFAULT_STRINGS}}
+    RESPONDER_TIMEOUT = seconds(SETTINGS.get("timeout"), 20 * 60)
+
+
+def identity(role):
+    """Who the responder is for a role → (description, file with the identity or None). bridge.roles names both for a
+    role; otherwise the role is an agent of the project: its skill, or its identity file."""
+    custom = (SETTINGS.get("roles") or {}).get(role) or {}
+    path = custom.get("identity")
+    if not path:
+        path = next((candidate for candidate in (f"skills/{role}/SKILL.md", f"agents/agent-{role}.md")
+                     if (ROOT / candidate).exists()), None)
+    return custom.get("who") or f"agent {role} of project {PROJECT}", path
+
+
+def new_prompt(profile=None):
+    """The first turn of a model session: identity by the profile's role, answer format, no second delivery."""
+    profile = profile or default_profile()
+    who, path = identity(profile["role"])
+    text = f"This is a live session with the user through Telegram, and you are {who}: "
+    if profile["harness"] != "claude":
+        # codex reads AGENTS.md itself and agy ignores the working directory: both are told the root and the rules.
+        text += (f"you run in harness {profile['harness']} on model {profile['model']}, the project root is {ROOT} "
+                 f"(all relative paths and commands start there; read {ROOT}/AGENTS.md first); ")
+    if path:
+        text += f"read {path} and act as in a live session of that identity. "
+    return text + (
+        "Your answer is sent to the user in Telegram as it is: format it by the prompt module artel/telegram "
+        "(`artel prompts show artel/telegram`, read it before answering: a title, the summary, questions and tasks "
+        "for the user only in their own block, bold labels; plain Markdown without tables or HTML), and promise no "
+        "background work. Do not send this answer through artel notify or artel tg: the bridge delivers it. "
+        "The user's message: "
+    )
+
+
+def default_profile():
+    return dict(RESPONDER)
+
+
+def model_for(word):
+    if word in MODEL_WORDS:
+        return MODEL_WORDS[word]
+    return next(((harness, word) for prefix, harness in MODEL_SLUGS
+                 if word.startswith(prefix) and len(word) > len(prefix)), None)
+
+
+def parse_directive(text):
+    """The choice of model and effort at the start of a first message: `gpt high text`, `/gemini`, `fable max: text`,
+    `xhigh text`.
+
+    → (profile | None, text without the directive). One or two first words: a model (a word of MODEL_WORDS or a full
+    name) and an effort, in any order. What is missing comes from the default responder. The role is always the default.
+    """
+    position, model, effort = 0, None, None
+    for _ in range(2):
+        match = DIRECTIVE_WORD.match(text, position)
+        if not match:
+            break
+        word = match[1].rstrip(".-").lower()
+        if model is None and model_for(word):
+            model = model_for(word)
+        elif effort is None and word in EFFORTS:
+            effort = word
+        else:
+            break
+        position = match.end()
+    if model is None and effort is None:
+        return None, text
+    harness, name = model or (RESPONDER["harness"], RESPONDER["model"])
+    suffix = re.search(r"-(low|medium|high|xhigh)$", name) if harness == "agy" else None
+    if suffix:   # agy encodes the effort in the model name: a full name with the suffix sets it too
+        name, effort = name[:suffix.start()], effort or suffix[1]
+    effort = effort or RESPONDER["effort"]
+    allowed = HARNESS_EFFORTS.get(harness, EFFORTS[:5])
+    if re.fullmatch(r"gpt-[\d.]+-luna", name):
+        allowed = EFFORTS[:5]
+    if effort not in allowed:
+        effort = allowed[-1]
+    return {"harness": harness, "model": name, "effort": effort, "role": RESPONDER["role"]}, text[position:]
+
+
+def stamp(value):
+    """A window reset time for a message to the user: local time of the container, `12-04 16:20`; a value that is
+    not a timestamp (the harness's own wording) is returned as it is."""
+    try:
+        if isinstance(value, (int, float)):
+            moment = datetime.fromtimestamp(value)
+        else:
+            moment = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+            if moment.tzinfo:
+                moment = moment.astimezone().replace(tzinfo=None)
+        return moment.strftime("%m-%d %H:%M")
+    except (ValueError, OverflowError, OSError):
+        return str(value)
+
+
+def quota_lines(ad=None):
+    """Subscription windows from the cache of `artel quota` (agents/state/quota.json): ({harness: line}, snapshot time)."""
+    lines, observed = {}, ""
+    try:
+        data = json.loads((Path(ad if ad is not None else AD) / "state/quota.json").read_text(encoding="utf-8"))
+    except Exception:
+        return lines, observed
+    try:
+        observed = datetime.fromisoformat(data["observed_now"]).astimezone().strftime("%m-%d %H:%M")
+    except Exception:
+        pass
+
+    def attempt(harness, build):
+        try:
+            parts = [part for part in build() if part]
+            if parts:
+                lines[harness] = " · ".join(parts)
+        except Exception:
+            pass
+
+    def row(name, used, reset):
+        return f"{name}: {used}%, {say('resets', time=stamp(reset))}"
+
+    attempt("claude", lambda: [row(w["name"], w["used_percent"], w["resets"]) for w in data["claude"]["windows"]])
+
+    def codex():
+        limits = data["codex"]["live"]["rate_limits"]
+        for key in ("primary", "secondary"):
+            window = limits.get(key)
+            if window:
+                minutes = window.get("window_minutes")
+                name = (say("week") if minutes == 10080 else say("hours", n=minutes // 60) if minutes and minutes % 60 == 0
+                        else say("minutes", n=minutes))
+                yield row(name, window["used_percent"], window["resets_at"])
+    attempt("codex", lambda: list(codex()))
+    attempt("agy", lambda: [row(say("week") if b.get("window") == "weekly" else b.get("window", say("window")),
+                                round((1 - b["remaining_fraction"]) * 100), b["reset_time"])
+                            for g in data["agy"]["quota"]["groups"] if "gemini" in g.get("name", "").lower()
+                            for b in g["buckets"]])
+    return lines, observed
+
+
+def alternatives(harness):
+    """Words that open a session on another provider: the first word of every other harness."""
+    words = []
+    for other in PROVIDERS:
+        word = next((w for w, (h, _) in MODEL_WORDS.items() if h == other), None)
+        if other != harness and word:
+            words.append(f"`{word}`")
+    return f" {say('or')} ".join(words) or "`opus`"
+
+
+def limit_message(number, profile, detail, ad=None):
+    """The message to the user when a harness refused because of the subscription limit (format: artel/telegram)."""
+    harness, provider = profile["harness"], PROVIDERS.get(profile["harness"], profile["harness"])
+    said = next((line.strip() for line in detail.splitlines() if LIMIT.search(line)), "")
+    lines, observed = quota_lines(ad)
+    values = dict(model=profile["model"], provider=provider, number=number, alternatives=alternatives(harness))
+    text = "\n\n".join(say(key, **values) for key in ("limit_title", "limit_short", "limit_action", "limit_heading")) + "\n"
+    if said:
+        text += f"- **{say('limit_service')}:** {clip(said, 200)}\n"
+    for key in [harness] + [other for other in PROVIDERS if other != harness]:
+        if key in lines:
+            snapshot = f" ({say('limit_snapshot', time=observed)})" if observed and key == harness else ""
+            text += f"- **{PROVIDERS[key]}{snapshot}:** {lines[key]}\n"
+    return text.rstrip()
+
+
+def harness_command(profile, session_id, resume, prompt):
+    """The responder command → (argv, prompt through stdin?)."""
+    harness, model, effort = profile["harness"], profile["model"], profile["effort"]
+    if harness == "codex":
+        args = ["codex", "exec"] + (["resume", session_id] if resume else [])
+        args += ["--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox",
+                 "-c", f'model_reasoning_effort="{effort}"', "-m", model]
+        if not resume:   # `codex exec resume` rejects -C
+            args += ["-C", str(ROOT)]
+        return args + ["-"], True
+    if harness == "agy":
+        slug = model if re.search(r"-(low|medium|high|xhigh)$", model) else f"{model}-{effort}"
+        args = ["agy", f"-p={prompt}", "--output-format", "json", "--dangerously-skip-permissions",
+                "--add-dir", str(ROOT), "--print-timeout", f"{RESPONDER_TIMEOUT}s", "--model", slug]
+        return args + (["--conversation", session_id] if resume else []), False
+    # Only the MCP servers named in bridge.mcp_config: without --strict-mcp-config every server of the account is
+    # connected and its tool definitions cost tokens on each request.
+    args = ["claude", "-p", "--output-format", "json", "--dangerously-skip-permissions", "--strict-mcp-config"]
+    mcp = SETTINGS.get("mcp_config") or []
+    if mcp:
+        args += ["--mcp-config"] + [str(item) for item in (mcp if isinstance(mcp, list) else [mcp])]
+    args += ["--effort", effort, "--model", model] + [str(item) for item in SETTINGS.get("claude_args") or []]
+    return args + ["--resume" if resume else "--session-id", session_id], True
+
+
+def harness_result(harness, returncode, output, errors=""):
+    """Parse the responder output → (answer | None, model session id | None, failure reason, harness error text)."""
+    if harness == "codex":
+        answer = session = None
+        failed, details = False, []
+        for line in output.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind == "thread.started":
+                session = event.get("thread_id")
+            elif kind == "item.completed" and (event.get("item") or {}).get("type") == "agent_message":
+                answer = event["item"].get("text") or answer
+            elif kind in ("error", "turn.failed"):
+                failed = True
+                details.append(str(event.get("message") or (event.get("error") or {}).get("message") or ""))
+        detail = "\n".join(filter(None, details + [errors[-2000:]]))
+        if returncode or failed:
+            return None, session, "harness error", detail
+        if not (answer or "").strip():
+            return None, session, "empty answer", detail
+        return answer, session, None, ""
+    if harness == "agy":
+        result = None
+        for line in reversed(output.splitlines()):
+            try:
+                result = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(result, dict):
+                break
+            result = None
+        if result is None:
+            return None, None, "invalid JSON answer", "\n".join(filter(None, [output[-2000:], errors[-2000:]]))
+        # agy names the reason in `error` ("Individual quota reached. … Resets in 90h0m27s.")
+        detail = "\n".join(filter(None, [str(result.get("error") or ""), errors[-2000:]]))
+        session = result.get("conversation_id")
+        if returncode or result.get("status") != "SUCCESS":
+            return None, session, "harness error", detail
+        if not (result.get("response") or "").strip():
+            return None, session, "empty answer", detail
+        return result["response"], session, None, ""
+    try:
+        result = json.loads(output)
+        session = result.get("session_id")
+        text = result.get("result") or ""
+    except (ValueError, TypeError, AttributeError):
+        return None, None, "invalid JSON answer", "\n".join(filter(None, [output[-2000:], errors[-2000:]]))
+    if returncode or result.get("is_error"):
+        return None, session, "harness error", "\n".join(filter(None, [str(text), errors[-2000:]]))
+    if not str(text).strip():
+        return None, session, "empty answer", errors[-2000:]
+    return text, session, None, ""
+
+
+def claude_transcript(session_id):
+    """The Claude Code session file for the project root: when it exists, `--resume` finds the session."""
+    return Path.home() / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(ROOT)) / f"{session_id}.jsonl"
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def read_env(path, environ=None):
+    """Parse assignment-only env files, without executing shell or exposing values."""
+    import shlex
+    result = dict(os.environ if environ is None else environ)
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+            if match and match[1] not in result:
+                values = shlex.split(match[2], comments=True)
+                result[match[1]] = " ".join(values)
+    return result
+
+
+def responder_env(role, harness="claude"):
+    """The responder's environment: the one `artel run` gives an agent (PATH, ARTEL_HOME, harness keys of auth.env),
+    with the role as ARTEL_AGENT and bridge.env on top. codex and agy log in with their own subscriptions."""
+    extra = {"ARTEL_AD": str(AD), "ARTEL_AGENT": role, "ARTEL_PROJECT": PROJECT, "ARTEL_LIVE": "telegram"}
+    extra.update({str(key): str(value) for key, value in (SETTINGS.get("env") or {}).items()})
+    env = CLI.child_env(extra) if CLI else {**os.environ, **extra}
+    env.pop("CLAUDECODE", None)
+    if harness != "claude":
+        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+    return env
+
+
+def safe_error(error):
+    """Never stringify a urllib exception containing a token-bearing URL."""
+    if isinstance(error, ApiError):
+        return f"API {error.code}: {error.description[:160]}"
+    if isinstance(error, urllib.error.URLError):
+        return "network error"
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "subprocess timeout"
+    if isinstance(error, OSError):
+        return f"{type(error).__name__} errno={error.errno}"
+    if isinstance(error, (ValueError, RuntimeError)) and str(error) and len(str(error)) < 120 and "://" not in str(error):
+        return f"{type(error).__name__}: {error}"
+    return type(error).__name__
+
+
+def log(event, detail=""):
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with LOG.open("a", encoding="utf-8") as stream:
+        stream.write(f"{now()} {event} {str(detail).replace(chr(10), ' ')[:200]}\n")
+
+
+def atomic_write(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(prefix=".tmp-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def agent_profile(agent, agents=None):
+    """Model and effort of an agent as registered in config.yaml; (None, None) when unknown."""
+    entry = (AGENTS if agents is None else agents).get(agent) or {}
+    if not isinstance(entry, dict) or entry.get("cmd"):
+        return None, None
+    return (str(entry["model"]) if entry.get("model") else None,
+            str(entry["effort"]) if entry.get("effort") else None)
+
+
+def footer_line(number, agent, model=None, effort=None):
+    return " · ".join(part for part in (say("footer", number=number), agent, model, effort) if part)
+
+
+def direct_address(text):
+    """`#N text` addresses session N without a reply: (number, remaining text) or (None, text)."""
+    match = DIRECT.match(text)
+    if not match:
+        return None, text
+    return str(int(match[1])), text[match.end():]
+
+
+def clip(text, limit):
+    text = text.strip()
+    return text if len(text) <= limit else text[:limit].rstrip() + " […]"
+
+
+def reply_context(record, messages):
+    """Tell the responder what the user replied to: the target message and the quoted fragment."""
+    target = record.get("reply_to")
+    quote = (record.get("quote") or "").strip()
+    if not target and not quote:
+        return ""
+    lines = []
+    source = next((m for m in messages if m["message_id"] == target), None) if target else None
+    if source:
+        author = "their own message" if source["direction"] == "in" else f"a message of agent {source['agent']}"
+        head = f"[The user replies to {author} (no. {target} of {source['ts']}, session #{source['session']})."
+        # What this model session has already read (the user's turns, its own answers) is only identified.
+        known = source["session"] == record.get("session") and (
+            source["direction"] == "in" or source.get("via") == "responder")
+        body = clip(source["text"], REPLY_OWN if known else REPLY_FULL)
+        if source.get("via") == "responder" and known:
+            head += " It is your answer in this session; its beginning:"
+        else:
+            head += " Its beginning:" if known else " Its text:"
+        if body != source["text"].strip():
+            body += f"\n(in full: artel tg show {source['session']})"
+        lines.append(f"{head}\n{body}]")
+    elif target and record.get("reply_text"):
+        lines.append(f"[The user replies to message no. {target}, which is not in the bridge's sessions. Its text:\n"
+                     f"{clip(record['reply_text'], REPLY_FULL)}]")
+    elif target:
+        lines.append(f"[The user replies to message no. {target}; the bridge does not have its text.]")
+    if quote:
+        lines.append(f"[The user selected a quote the reply refers to: \"{quote}\"]")
+    return "\n".join(lines)
+
+
+def responder_text(record, messages):
+    """Text of one user turn as the responder sees it: reply/quote context first, then the message."""
+    text = record["text"]
+    if record.get("direct"):
+        text = direct_address(text)[1].strip() or NO_TEXT
+    if record.get("profile"):   # the model choice is not passed to the responder
+        text = parse_directive(text)[1].strip() or NO_TEXT
+    context = reply_context(record, messages)
+    return f"{context}\n{text}" if context else text
+
+
+class Store:
+    def __init__(self, path=None):
+        self.path = Path(path if path is not None else STORE)
+        self.path.mkdir(parents=True, exist_ok=True)
+        ignore = self.path / ".gitignore"   # transcripts, files and tokens of sessions never enter git
+        if not ignore.exists():
+            ignore.write_text("*\n", encoding="utf-8")
+
+    @contextmanager
+    def locked(self):
+        with (self.path / ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            transaction = self.read("transaction.json", None)
+            if transaction:
+                self.write("sessions.json", transaction["sessions"])
+                atomic_write(self.path / "messages.jsonl", transaction["messages"])
+                self.write("transaction.json", None)
+            yield self
+
+    def read(self, name, default):
+        path = self.path / name
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
+
+    def write(self, name, value):
+        atomic_write(self.path / name, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+
+    def sessions(self):
+        return self.read("sessions.json", {"counter": 0, "sessions": {}})
+
+    def messages(self):
+        path = self.path / "messages.jsonl"
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    @staticmethod
+    def create(data, role):
+        data["counter"] += 1
+        number = str(data["counter"])
+        data["sessions"][number] = {
+            "role": role, "created": now(), "model_session_id": None,
+            "root_message_id": None, "last_message_id": None,
+            "message_ids": [], "pending_request_id": None,
+        }
+        return number
+
+    @staticmethod
+    def find(data, message_id):
+        return next((n for n, s in data["sessions"].items() if message_id in s["message_ids"]), None)
+
+    def record(self, data, number, direction, message_id, text, reply_to=None, agent="user", **extra):
+        session = data["sessions"][str(number)]
+        session["root_message_id"] = session["root_message_id"] or message_id
+        session["last_message_id"] = message_id
+        if message_id not in session["message_ids"]:
+            session["message_ids"].append(message_id)
+        session["last_author"] = agent
+        record = dict(ts=now(), direction=direction, session=int(number), message_id=message_id,
+                      reply_to=reply_to, agent=agent, text=text, **extra)
+        path = self.path / "messages.jsonl"
+        transcript = path.read_text(encoding="utf-8") if path.exists() else ""
+        transcript += json.dumps(record, ensure_ascii=False) + "\n"
+        # A tiny write-ahead transaction recovers the two-file update after a process crash.
+        self.write("transaction.json", {"sessions": data, "messages": transcript})
+        self.write("sessions.json", data)
+        atomic_write(path, transcript)
+        self.write("transaction.json", None)
+
+
+class ApiError(Exception):
+    def __init__(self, code, description):
+        self.code = code
+        # Telegram descriptions don't normally contain credentials; scrub defensive URLs/tokens.
+        self.description = re.sub(r"(?:https?://\S+|\d{5,}:[\w-]+)", "[redacted]", description)
+        super().__init__(f"API {code}")
+
+
+class Telegram:
+    def __init__(self):
+        self.token, self.chat = CREDENTIALS
+        if not self.token or not self.chat:
+            raise RuntimeError("Telegram credentials missing: ARTEL_TG_TOKEN and ARTEL_TG_CHAT_ID")
+
+    def call(self, method, data=None, upload=None, timeout=35):
+        data = dict(data or {})
+        headers = {}
+        if upload:
+            field, path = upload
+            path = Path(path)
+            boundary = uuid.uuid4().hex
+            body = bytearray()
+            for key, value in data.items():
+                body.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode())
+            filename = re.sub(r'[^\w.\-]', '_', path.name)
+            mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            body.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{filename}"\r\nContent-Type: {mime}\r\n\r\n'.encode())
+            body.extend(path.read_bytes())
+            body.extend(f"\r\n--{boundary}--\r\n".encode())
+            headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
+        else:
+            body = urllib.parse.urlencode(data).encode()
+        request = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/{method}", data=bytes(body), headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                result = json.load(response)
+        except urllib.error.HTTPError as error:
+            try:
+                result = json.loads(error.read())
+            except (ValueError, OSError):
+                raise ApiError(error.code, "HTTP request failed") from None
+        if not result.get("ok"):
+            raise ApiError(result.get("error_code", 0), result.get("description", "request failed"))
+        return result["result"]
+
+    def fetch(self, file_path, target, timeout=120):
+        """Download a file already resolved by getFile; the token-bearing URL never reaches logs."""
+        url = f"https://api.telegram.org/file/bot{self.token}/{file_path}"
+        target = Path(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(url, timeout=timeout) as response, target.open("wb") as stream:
+            while True:
+                chunk = response.read(1 << 16)
+                if not chunk:
+                    break
+                stream.write(chunk)
+        return target
+
+
+def inline(text, tags=()):
+    """Return styled text runs; escape only when serializing, never parse raw HTML."""
+    pattern = re.compile(r"`([^`\n]+)`|\[([^\]\n]+)\]\((https?://[^\s)]+)\)|(\*\*|__)(?=\S)(.+?)(?<=\S)\4|(?<!\w)(\*|_)(?=\S)(.+?)(?<=\S)\6(?!\w)")
+    pos = 0
+    out = []
+    for match in pattern.finditer(text):
+        out.append((text[pos:match.start()], tags))
+        if match[1] is not None:
+            out.append((match[1], tags + ("code",)))
+        elif match[2] is not None:
+            url = match[3]
+            escaped_url = html.escape(url, quote=True)
+            link = f'a href="{escaped_url}"' if units(escaped_url) <= 512 else ""
+            out.extend(inline(match[2], tags + ((link,) if link else ())))
+            if not link:
+                out.append((f" ({url})", tags))
+        elif match[4]:
+            out.extend(inline(match[5], tags + ("b",)))
+        else:
+            out.extend(inline(match[7], tags + ("i",)))
+        pos = match.end()
+    out.append((text[pos:], tags))
+    return [(t, style) for t, style in out if t]
+
+
+def markdown_runs(text):
+    lines = text.splitlines(keepends=True)
+    runs = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if line.lstrip().startswith("```"):
+            index += 1
+            block = []
+            while index < len(lines) and not lines[index].lstrip().startswith("```"):
+                block.append(lines[index])
+                index += 1
+            runs.append(("".join(block).rstrip("\n"), ("pre",)))
+            runs.append(("\n", ()))
+            if index < len(lines):
+                index += 1
+            continue
+        if line.strip().startswith("|"):
+            block = []
+            while index < len(lines) and lines[index].strip().startswith("|"):
+                block.append(lines[index])
+                index += 1
+            runs.append(("".join(block).rstrip("\n"), ("pre",)))
+            runs.append(("\n", ()))
+            continue
+        heading = re.match(r"^#{1,6}\s+(.+?)(\n?)$", line)
+        if heading:
+            runs.extend(inline(heading[1], ("b",)))
+            runs.append((heading[2], ()))
+        else:
+            runs.extend(inline(re.sub(r"^(\s*)[-*] ", r"\1• ", line)))
+        index += 1
+    return runs
+
+
+def render(runs):
+    merged = []
+    for text, tags in runs:
+        if merged and merged[-1][1] == tags:
+            merged[-1] = (merged[-1][0] + text, tags)
+        else:
+            merged.append((text, tags))
+    return "".join("".join(f"<{tag}>" for tag in tags) + html.escape(text, quote=False)
+                   + "".join(f"</{tag.split()[0]}>" for tag in reversed(tags)) for text, tags in merged)
+
+
+def units(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def split_runs(runs, limit):
+    """Split at paragraphs when possible; each fragment contains balanced HTML tags.
+
+    Bound both UTF-16 length and serialized HTML length, conservatively below Bot API limits.
+    """
+    chunks = []
+    current = []
+    size = 0
+    # Paragraphs/lines are preferred boundaries; long lines fall back to code points.
+    for text, tags in runs:
+        for piece in re.split(r"(\n\n|\n)", text):
+            if not piece:
+                continue
+            pending = piece
+            overhead = units(render([("", tags)]))
+            while pending:
+                cost = units(html.escape(pending, quote=False)) + overhead
+                if size + cost <= limit:
+                    current.append((pending, tags))
+                    size += cost
+                    break
+                if current:
+                    chunks.append(current)
+                    current, size = [], 0
+                    continue
+                budget = limit - overhead
+                cut, used = 0, 0
+                for char in pending:
+                    char_cost = units(html.escape(char, quote=False))
+                    if used + char_cost > budget:
+                        break
+                    used += char_cost
+                    cut += 1
+                if not cut:
+                    raise ValueError("formatting exceeds message limit")
+                chunks.append([(pending[:cut], tags)])
+                pending = pending[cut:]
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def message_chunks(text, footer, limit=TEXT_LIMIT):
+    runs = markdown_runs(text)
+    # Reserve footer in every chunk: conservative, ensures only the last needs it.
+    room = limit - units(html.escape("\n" + footer, quote=False))
+    if room < 100:
+        raise ValueError("agent name too long")
+    chunks = split_runs(runs, room) or [[]]
+    chunks[-1].append(("\n" + footer, ()))
+    return [(render(chunk), "".join(t for t, _ in chunk)) for chunk in chunks]
+
+
+def article_inline(text):
+    """Build Telegraph nodes directly from styled text, never from untrusted HTML."""
+    nodes = []
+    position = 0
+    for image in re.finditer(r"!\[([^\]\n]*)\]\(([^\s)]+)\)", text):
+        nodes.extend(article_inline(text[position:image.start()]))
+        url = urllib.parse.urlparse(image[2])
+        if url.scheme in ("http", "https") and url.netloc:
+            nodes.append({"tag": "img", "attrs": {"src": image[2]}})
+        position = image.end()
+    if position:
+        nodes.extend(article_inline(text[position:]))
+        return nodes
+    for value, tags in inline(text):
+        node = value
+        for tag in reversed(tags):
+            link = re.fullmatch(r'a href="(.*)"', tag)
+            element = {"tag": "a" if link else tag, "children": [node]}
+            if link:
+                element["attrs"] = {"href": html.unescape(link[1])}
+            node = element
+        nodes.append(node)
+    return nodes
+
+
+def article_nodes(text):
+    lines = text.splitlines()
+    result = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line.strip():
+            index += 1
+            continue
+        if line.lstrip().startswith("```"):
+            index += 1
+            block = []
+            while index < len(lines) and not lines[index].lstrip().startswith("```"):
+                block.append(lines[index])
+                index += 1
+            result.append({"tag": "pre", "children": ["\n".join(block)]})
+            index += 1
+            continue
+        heading = re.match(r"^(#{1,6})\s+(.+)", line)
+        if heading:
+            result.append({"tag": "h3" if len(heading[1]) == 1 else "h4", "children": article_inline(heading[2])})
+            index += 1
+            continue
+        if re.match(r"^\s*[-*] ", line):
+            items = []
+            while index < len(lines) and re.match(r"^\s*[-*] ", lines[index]):
+                value = re.sub(r"^\s*[-*] ", "", lines[index])
+                items.append({"tag": "li", "children": article_inline(value)})
+                index += 1
+            result.append({"tag": "ul", "children": items})
+            continue
+        if line.strip().startswith("|"):
+            block = []
+            while index < len(lines) and lines[index].strip().startswith("|"):
+                block.append(lines[index])
+                index += 1
+            result.append({"tag": "pre", "children": ["\n".join(block)]})
+            continue
+        children = article_inline(line)
+        if children:
+            result.append({"tag": "p", "children": children})
+        index += 1
+    return result
+
+
+def telegraph_env():
+    return Path.home() / f".config/artel/{PROJECT}.telegraph.env"
+
+
+class Telegraph:
+    def call(self, method, data):
+        request = urllib.request.Request("https://api.telegra.ph/" + method,
+                                         data=urllib.parse.urlencode(data).encode())
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                result = json.load(response)
+        except urllib.error.HTTPError as error:
+            raise ApiError(error.code, "Telegraph HTTP request failed") from None
+        if not result.get("ok"):
+            raise ApiError(400, "Telegraph " + str(result.get("error", "request failed")))
+        return result["result"]
+
+    def publish(self, title, text):
+        if not 1 <= len(title) <= 256:
+            raise ValueError("article title must contain 1–256 characters")
+        nodes = article_nodes(text)
+        content = json.dumps(nodes, ensure_ascii=False)
+        if not nodes or len(content.encode()) > 64 * 1024:
+            raise ValueError("article must be nonempty and at most 64 KB")
+        path = telegraph_env()
+        token = read_env(path).get("ARTEL_TELEGRAPH_TOKEN")
+        if not token:
+            account = self.call("createAccount", {"short_name": f"artel-{PROJECT}"[:32]})
+            token = account["access_token"]
+            atomic_write(path, "ARTEL_TELEGRAPH_TOKEN=" + token + "\n")
+            path.chmod(0o600)
+        page = self.call("createPage", {"access_token": token, "title": title, "content": content})
+        url = page.get("url", "")
+        if not url.startswith("https://telegra.ph/"):
+            raise ValueError("invalid article URL")
+        return url
+
+
+class Messenger:
+    def __init__(self, store, api, agents=None):
+        self.store, self.api, self.agents = store, api, agents
+
+    def send(self, text, agent=None, session=None, reply_to=None, new=False,
+             photo=None, doc=None, silent=False, pending_request=None, source_request=None, article=None,
+             model=None, effort=None, via=None):
+        agent = agent or os.environ.get("ARTEL_AGENT") or RESPONDER["role"]
+        if agent != BRIDGE_AGENT:
+            # The footer names who wrote the message: role, then model and effort (explicit or from config.yaml).
+            known = agent_profile(agent, self.agents) if model is None or effort is None else (None, None)
+            model, effort = model or known[0], effort or known[1]
+        extra = {key: value for key, value in (("model", model), ("effort", effort), ("via", via)) if value}
+        if new and (session is not None or reply_to is not None):
+            raise ValueError("--new conflicts with session/reply-to")
+        if article is not None:
+            if photo or doc:
+                raise ValueError("article conflicts with media")
+            url = Telegraph().publish(article, text)
+            text = f"{article}\n{url}"
+        with self.store.locked():
+            data = self.store.sessions()
+            number = str(session) if session is not None else Store.find(data, reply_to) if reply_to else None
+            if number is not None and number not in data["sessions"]:
+                raise ValueError("unknown session")
+            known_target = Store.find(data, reply_to) if reply_to else None
+            if number and known_target and number != known_target:
+                raise ValueError("reply target belongs to another session")
+            number = number or Store.create(data, agent)
+            item = data["sessions"][number]
+            if pending_request:
+                item["pending_request_id"] = pending_request
+            if source_request:
+                item["source_request_id"] = source_request
+            target = reply_to or (item["last_message_id"] if session is not None else None)
+            footer = footer_line(number, agent, model, effort)
+            media = photo or doc
+            chunks = message_chunks(text, footer, CAPTION_LIMIT if media else TEXT_LIMIT)
+            first = None
+            last = None
+            # Persist allocation before network, never reuse a session number after a failure.
+            self.store.write("sessions.json", data)
+            for index, (formatted, plain) in enumerate(chunks):
+                upload = None
+                method, field = "sendMessage", "text"
+                if media and index == 0:
+                    method, field = ("sendPhoto", "caption") if photo else ("sendDocument", "caption")
+                    upload = ("photo" if photo else "document", Path(media))
+                params = {"chat_id": self.api.chat, field: formatted, "parse_mode": "HTML",
+                          "disable_notification": str(bool(silent)).lower()}
+                reply = first if first is not None else target
+                if reply:
+                    params["reply_parameters"] = json.dumps({"message_id": reply})
+                try:
+                    result = self.api.call(method, params, upload=upload)
+                except ApiError as error:
+                    if error.code != 400 or not re.search(r"pars|entit", error.description, re.I):
+                        raise
+                    params.pop("parse_mode")
+                    params[field] = plain
+                    result = self.api.call(method, params, upload=upload)
+                last = int(result["message_id"])
+                first = first or last
+                self.store.record(data, number, "out", last, plain, reply, agent, **extra)
+            if pending_request:
+                item["pending_request_id"] = pending_request
+                self.store.write("sessions.json", data)
+            return int(number), last
+
+
+def message_files(message):
+    """Attachments of an incoming message: (kind, file_id, suggested name, size)."""
+    found = []
+    for kind in FILE_KINDS:
+        media = message.get(kind)
+        if not media:
+            continue
+        if kind == "photo":
+            media = max(media, key=lambda size: size.get("file_size") or 0)
+        name = media.get("file_name") or (media.get("set_name") and f"{media['set_name']}.webp") or ""
+        found.append((kind, media["file_id"], name, media.get("file_size") or 0))
+    return found
+
+
+def save_files(api, directory, message_id, files):
+    """Download attachments next to the transcript. Failures become text, never a routing error."""
+    lines, paths = [], []
+    for kind, file_id, name, size in files:
+        try:
+            if size > FILE_LIMIT:
+                raise ApiError(413, f"file is too big: {size} bytes")
+            info = api.call("getFile", {"file_id": file_id})
+            remote = Path(info.get("file_path") or "")
+            name = re.sub(r"[^\w.\-]", "_", name or f"{kind}{remote.suffix or '.bin'}")[:120]
+            target = Path(directory) / f"{message_id}-{name}"
+            if target.exists():   # numbering restarts when the bot is replaced: never overwrite an earlier file
+                target = Path(directory) / f"{message_id}-{int(time.time())}-{name}"
+            api.fetch(info["file_path"], target)
+            size = target.stat().st_size
+            paths.append(str(target))
+            lines.append(f"[File: {target} · {kind} · {size // 1024 or 1} KB]")
+            log("file-saved", f"message={message_id} kind={kind} bytes={size}")
+        except Exception as error:
+            reason = safe_error(error)
+            log("file-error", f"message={message_id} kind={kind} {reason}")
+            lines.append(f"[File {kind} was not downloaded: {reason}]")
+    return lines, paths
+
+
+
+def session_list(store, count=20):
+    data = store.sessions()["sessions"]
+    return "\n".join(say("session_row", number=n, role=s["role"], created=s["created"], last=s["last_message_id"] or "—",
+                         author=s.get("last_author", "—"))
+                     for n, s in list(data.items())[-count:]) or say("no_sessions")
+
+
+def help_text():
+    return say("help", role=RESPONDER["role"], model=RESPONDER["model"], effort=RESPONDER["effort"],
+               words=", ".join(MODEL_WORDS))
+
+
+def bot_commands():
+    """The bot menu: a model choice as the first command of a new session, then /sessions and /help."""
+    commands = []
+    for word in SETTINGS.get("commands") or MENU_WORDS:
+        word = str(word).lower()
+        if word in MODEL_WORDS and re.fullmatch(r"[a-z0-9_]{1,32}", word):
+            harness, model = MODEL_WORDS[word]
+            commands.append({"command": word,
+                             "description": say("command_new", model=model, provider=PROVIDERS.get(harness, harness))})
+    return commands + [{"command": "sessions", "description": say("command_sessions")},
+                       {"command": "help", "description": say("command_help")}]
+
+
+def channel_front(text):
+    if not text.startswith("---\n") or "\n---\n" not in text[4:]:
+        raise ValueError("invalid channel frontmatter")
+    meta_text, body = text[4:].split("\n---\n", 1)
+    meta = {}
+    for line in meta_text.splitlines():
+        if ":" in line and not line.lstrip().startswith("#"):
+            key, value = line.split(":", 1)
+            meta[key.strip()] = value.strip()
+    return meta, body
+
+
+def artel_command(*args, text=None, timeout=30):
+    """Run the artel command for this project (journal, channel replies)."""
+    env = dict(os.environ, ARTEL_AD=str(AD))
+    return subprocess.run([sys.executable, str(ARTEL), *args], input=text, text=True, cwd=ROOT, env=env,
+                          check=True, capture_output=True, timeout=timeout)
+
+
+def channel_reply(rid, status, text=""):
+    if not re.fullmatch(r"[\w-]+", rid):
+        raise ValueError("invalid request id")
+    # artel ask may already have consumed and archived the answer after a bridge crash.
+    for path in (AD / "channel/outbox" / f"{rid}.md", AD / "channel/archive" / rid / "outbox.md"):
+        if path.exists():
+            meta, _ = channel_front(path.read_text(encoding="utf-8"))
+            if meta.get("status") in ("answered", "rejected", "delivered"):
+                return
+    # The reply travels on stdin, keeping user content out of process arguments.
+    if status == "delivered":
+        artel_command("channel", "reply", rid, "--status", status, "--by", SERVICE_AGENT)
+    else:
+        artel_command("channel", "reply", rid, "--status", status, "--by", "user", "--text", "-", text=text)
+
+
+def channel_text(meta, body):
+    """A file-channel request as a Telegram message: the title in bold, then the body without the lines the footer
+    and the title already carry (`artel notify` starts the body with the title and `project … · agent …`)."""
+    title = meta.get("title") or "Message"
+    lines = body.strip().splitlines()
+    if lines and lines[0].strip() == title:
+        lines = lines[1:]
+    if lines and re.fullmatch(r"project .+ · agent .+", lines[0].strip()):
+        lines = lines[1:]
+    return f"**{title}**\n\n" + "\n".join(lines).strip()
+
+
+class Bridge:
+    def __init__(self, store, api, ad=None, reply=None):
+        self.store, self.api, self.ad = store, api, Path(ad if ad is not None else AD)
+        self.reply = reply or channel_reply
+        self.messenger = Messenger(store, api)
+        self.stopping = threading.Event()
+        self.updates = queue.Queue(maxsize=1)
+        self.acknowledged = threading.Event()
+        self.queue = OrderedDict()
+        self.active = None
+        self.poller = self.heartbeater = self.typist = None
+        self.last_alive = self.last_channel = self.last_typing = 0
+        self.foreign_seen = False
+
+    def heartbeat(self):
+        alive = self.ad / "channel/bridge.alive"
+        alive.parent.mkdir(parents=True, exist_ok=True)
+        alive.touch()
+        self.last_alive = time.monotonic()
+
+    def keep_alive(self):
+        # Neither long responder runs nor a slow file upload may make artel send or poll past the bridge.
+        while not self.stopping.wait(ALIVE_INTERVAL):
+            try:
+                self.heartbeat()
+            except Exception as error:
+                log("heartbeat-error", safe_error(error))
+
+    def send_typing(self):
+        if not self.active or time.monotonic() - self.last_typing < TYPING_INTERVAL:
+            return
+        self.last_typing = time.monotonic()
+        try:
+            self.api.call("sendChatAction", {"chat_id": self.api.chat, "action": "typing"}, timeout=3)
+        except Exception as error:
+            log("typing-error", safe_error(error))
+
+    def keep_typing(self):
+        while not self.stopping.wait(.5):
+            self.send_typing()
+
+    def poll(self):
+        while not self.stopping.is_set():
+            try:
+                params = {"timeout": POLL_TIMEOUT, "allowed_updates": json.dumps(["message"])}
+                with self.store.locked():
+                    path = self.store.path / "offset"
+                    if path.exists():
+                        params["offset"] = int(path.read_text())
+                updates = self.api.call("getUpdates", params, timeout=POLL_TIMEOUT + 10)
+                log("poll-result", f"updates={len(updates)}")
+                self.acknowledged.clear()
+                self.updates.put(updates)
+                while not self.stopping.is_set() and not self.acknowledged.wait(.5):
+                    pass
+                # A foreign update is never acknowledged, so avoid a hot poll loop.
+                if self.foreign_seen:
+                    self.stopping.wait(3)
+            except Exception as error:
+                log("poll-error", safe_error(error))
+                self.stopping.wait(10 if isinstance(error, ApiError) and error.code == 409 else 3)
+
+    def enqueue(self, number, message_id, text):
+        job = self.queue.setdefault(str(number), {"ids": [], "texts": []})
+        if message_id not in job["ids"]:
+            job["ids"].append(message_id)
+            job["texts"].append(text)
+
+    def handle_update(self, update):
+        message = update.get("message") or {}
+        if str(message.get("chat", {}).get("id")) != str(self.api.chat):
+            return False
+        message_id = int(message["message_id"])
+        text = message.get("text") or message.get("caption") or ""
+        replied = message.get("reply_to_message") or {}
+        reply_to = replied.get("message_id")
+        quote = ((message.get("quote") or {}).get("text") or "").strip()
+        key = str(update["update_id"])
+        # An album arrives as separate messages sharing media_group_id; only the first may carry a caption.
+        group = message.get("media_group_id")
+        files = message_files(message)
+        paths = []
+        if files and not any(m.get("update_id") == update["update_id"] for m in self.store.messages()):
+            # Network work happens outside the store lock; a retried update is recorded once.
+            lines, paths = save_files(self.api, self.store.path / "files", message_id, files)
+            text = "\n".join(filter(None, [text, *lines]))
+        text = text or NO_TEXT
+        with self.store.locked():
+            seen = self.store.read("received.json", {})
+            if key in seen and seen[key].get("routed"):
+                return True
+            data = self.store.sessions()
+            messages = self.store.messages()
+            # Recover the record if a crash happened between transcript and receipt writes.
+            prior = next((m for m in messages if m.get("update_id") == update["update_id"]), None)
+            if prior:
+                text = prior["text"]
+            if key in seen:
+                number = seen[key]["session"]
+            else:
+                number = str(prior["session"]) if prior else Store.find(data, reply_to)
+                extra = {}
+                if quote:
+                    extra["quote"] = quote
+                if reply_to and not any(m["message_id"] == reply_to for m in messages):
+                    # A reply to a message the bridge never recorded: keep its text, it is the only copy.
+                    reply_text = clip(replied.get("text") or replied.get("caption") or "", REPLY_FULL)
+                    if reply_text:
+                        extra["reply_text"] = reply_text
+                addressed = direct_address(text)[0]
+                if not number and addressed:
+                    # `#N text` without a reply continues session N; a reply always wins over the prefix.
+                    if addressed in data["sessions"]:
+                        number = addressed
+                        extra["direct"] = True
+                    else:
+                        extra["unknown_session"] = addressed
+                if not number and group:
+                    # Without this every photo of an album sent without reply opened its own session.
+                    number = next((str(m["session"]) for m in reversed(messages)
+                                   if m.get("media_group") == group), None)
+                number = number or Store.create(data, RESPONDER["role"])
+                target = data["sessions"][number]
+                answers_request = target.get("pending_request_id") and (reply_to or extra.get("direct"))
+                body = direct_address(text)[1] if extra.get("direct") else text
+                if (not prior and not target.get("responder") and not target["model_session_id"]
+                        and not answers_request and not extra.get("unknown_session")
+                        and body.strip().split(maxsplit=1)[:1] not in (["/sessions"], ["/help"])):
+                    # The first message of a model session picks its model and effort; later ones cannot change them.
+                    profile, rest = parse_directive(body)
+                    target["responder"] = profile or default_profile()
+                    if profile:
+                        extra["profile"] = profile
+                        if not rest.strip():
+                            extra["setup"] = True   # only the choice, no text yet: the bridge confirms, no model runs
+                if not prior:
+                    self.store.record(data, number, "in", message_id, text, reply_to,
+                                      update_id=update["update_id"], **({"files": paths} if paths else {}),
+                                      **({"media_group": group} if group else {}), **extra)
+                seen[key] = {"session": number, "routed": False, "message_id": message_id}
+                self.store.write("received.json", seen)
+            # The transcript record is the single source for routing decisions, also after a crash.
+            messages = self.store.messages()
+            current = next((m for m in messages if m.get("update_id") == update["update_id"]), None) \
+                or {"text": text, "reply_to": reply_to, "session": int(number)}
+            item = data["sessions"][number]
+            pending = item.get("pending_request_id") if reply_to or current.get("direct") else None
+            unknown = current.get("unknown_session")
+            setup = current.get("profile") if current.get("setup") else None
+            turn = responder_text(current, messages)
+        command = text.strip().split(maxsplit=1)[0] if text.strip() else ""
+        handled = command in ("/sessions", "/help") or bool(unknown) or bool(setup)
+        if command in ("/sessions", "/help"):
+            answer = session_list(self.store) if command == "/sessions" else help_text()
+            self.messenger.send(answer, session=int(number), reply_to=message_id, agent=BRIDGE_AGENT)
+        elif setup:
+            self.messenger.send(say("session_opened", number=number, role=setup["role"], model=setup["model"],
+                                    effort=setup["effort"]),
+                                session=int(number), reply_to=message_id, agent=BRIDGE_AGENT)
+        elif unknown:
+            self.messenger.send(say("unknown_session", number=unknown),
+                                session=int(number), reply_to=message_id, agent=BRIDGE_AGENT)
+        elif pending:
+            self.reply(pending, "answered",
+                       (direct_address(text)[1].strip() or NO_TEXT) if current.get("direct") else text)
+            with self.store.locked():
+                data = self.store.sessions()
+                data["sessions"][number]["pending_request_id"] = None
+                self.store.write("sessions.json", data)
+            log("channel-answer", f"request={pending} session={number}")
+        else:
+            self.enqueue(number, message_id, turn)
+            if group:
+                # The rest of the album may come in the next poll: wait briefly so one responder sees all of it.
+                self.queue[str(number)]["hold_until"] = time.monotonic() + ALBUM_HOLD
+        with self.store.locked():
+            seen = self.store.read("received.json", {})
+            seen[key]["routed"] = True
+            seen[key]["kind"] = "answered" if pending or handled else "queued"
+            self.store.write("received.json", seen)
+        log("incoming", f"session={number} message={message_id}")
+        return True
+
+    def process_batch(self, updates):
+        offset = None
+        barrier = False
+        for update in sorted(updates, key=lambda u: u["update_id"]):
+            try:
+                owned = self.handle_update(update)
+            except Exception as error:
+                log("route-error", safe_error(error))
+                barrier = True
+                continue
+            if not owned:
+                if not self.foreign_seen:
+                    log("foreign-update-barrier", "offset held; no foreign content retained")
+                self.foreign_seen = True
+                barrier = True
+            elif not barrier:
+                offset = update["update_id"] + 1
+        if offset is not None:
+            with self.store.locked():
+                atomic_write(self.store.path / "offset", str(offset) + "\n")
+
+    def recover_queue(self):
+        """Only requeue user turns lacking a delivered reply after restart."""
+        with self.store.locked():
+            receipts = self.store.read("received.json", {})
+            messages = self.store.messages()
+        answered = {m.get("reply_to") for m in messages if m["direction"] == "out"}
+        for receipt in receipts.values():
+            if receipt.get("kind") == "answered" or receipt["message_id"] in answered:
+                continue
+            message = next((m for m in messages if m["direction"] == "in" and m["message_id"] == receipt["message_id"]), None)
+            # Unrouted messages are retried by getUpdates, preserving pending request behavior.
+            if message and receipt.get("kind") == "queued":
+                self.enqueue(receipt["session"], message["message_id"], responder_text(message, messages))
+
+    def deliver_channel(self):
+        inbox = self.ad / "channel/inbox"
+        for path in sorted(inbox.glob("*.md")):
+            try:
+                if (self.ad / "channel/outbox" / path.name).exists():
+                    continue
+                meta, body = channel_front(path.read_text(encoding="utf-8"))
+                rid = meta.get("id", path.stem)
+                if not re.fullmatch(r"[\w-]+", rid):
+                    raise ValueError("invalid request id")
+                with self.store.locked():
+                    delivered = self.store.read("delivered.json", {})
+                    # Recover the delivery checkpoint if the previous process stopped just after send.
+                    for number, session in self.store.sessions()["sessions"].items():
+                        if session.get("source_request_id") == rid and session["last_message_id"]:
+                            delivered.setdefault(rid, {"session": int(number), "message_id": session["last_message_id"]})
+                if rid not in delivered:
+                    request = meta.get("type") == "request"
+                    quiet = bool(CLI and CLI.in_quiet_hours(SECTION)) and meta.get("urgent") != "true"
+                    number, message_id = self.messenger.send(
+                        channel_text(meta, body), agent=meta.get("agent") or RESPONDER["role"], silent=quiet,
+                        pending_request=rid if request else None, source_request=rid)
+                    with self.store.locked():
+                        delivered = self.store.read("delivered.json", {})
+                        delivered[rid] = {"session": number, "message_id": message_id}
+                        self.store.write("delivered.json", delivered)
+                    log("channel-delivered", f"request={rid} session={number}")
+                if meta.get("type") == "message":
+                    self.reply(rid, "delivered")
+            except Exception as error:
+                log("channel-error", f"file={path.name} {safe_error(error)}")
+
+    def start_responder(self):
+        if self.active or not self.queue:
+            return
+        number, job = next(iter(self.queue.items()))
+        if job.get("hold_until", 0) > time.monotonic():
+            return
+        self.queue.popitem(last=False)
+        with self.store.locked():
+            data = self.store.sessions()
+            item = data["sessions"][number]
+            # `model_session_id` is the session id of any harness (claude uuid, codex thread, agy conversation).
+            profile = item.get("responder") or default_profile()
+            item["responder"] = profile
+            claude = profile["harness"] == "claude"
+            resume = bool(item["model_session_id"]) and (not claude or bool(profile.get("started")))
+            if claude and not resume:
+                item["model_session_id"] = str(uuid.uuid4())   # codex and agy name their session in the first answer
+            session_id = item["model_session_id"]
+            # The session may have been opened by an agent (report, question): this model session has not seen it.
+            earlier = sum(1 for m in self.store.messages() if m["session"] == int(number)
+                          and m["message_id"] not in job["ids"] and m["agent"] != BRIDGE_AGENT and not m.get("setup"))
+            unanswered = list(item.get("unanswered") or [])
+            self.store.write("sessions.json", data)
+        text = "\n\n".join(job["texts"])
+        if unanswered:
+            text = ("[Earlier messages of the user in this session were left without an answer: the run was refused "
+                    "because of the subscription limit. Their text (it may already be in your session):\n"
+                    + "\n\n".join(unanswered) + "]\n\n" + text)
+        prompt = f"The user's message (session #{number}): {text}" if resume else new_prompt(profile) + text
+        if not resume and earlier:
+            prompt += (f"\n\n[This continues session #{number} of the bridge: it already holds messages ({earlier}) "
+                       f"you have not seen. The whole exchange: artel tg show {number}]")
+        env = responder_env(profile["role"], profile["harness"])
+        args, piped = harness_command(profile, session_id, resume, prompt)
+        # Temporary files prevent large outputs deadlocking on full pipes; never written to git.
+        output, errors, input_file = tempfile.TemporaryFile(), tempfile.TemporaryFile(), tempfile.TemporaryFile()
+        input_file.write(prompt.encode() if piped else b"")
+        input_file.seek(0)
+        active = dict(number=number, job=job, started=time.monotonic(), output=output, errors=errors,
+                      terminated=None, process=None, profile=profile)
+        self.active = active
+        try:
+            active["process"] = subprocess.Popen(args, cwd=ROOT, env=env, stdin=input_file,
+                                                  stdout=output, stderr=errors, start_new_session=True)
+            log("responder-start", f"session={number} harness={profile['harness']} model={profile['model']} "
+                                   f"effort={profile['effort']} role={profile['role']} resume={resume}")
+        except Exception as error:
+            self.finish_responder(reason=safe_error(error))
+        finally:
+            input_file.close()
+
+    def terminate_responder(self, sig):
+        if self.active and self.active["process"]:
+            try:
+                os.killpg(self.active["process"].pid, sig)
+            except ProcessLookupError:
+                pass
+
+    def check_responder(self):
+        if not self.active:
+            return
+        active = self.active
+        proc = active["process"]
+        elapsed = time.monotonic() - active["started"]
+        if proc.poll() is not None:
+            self.finish_responder(reason=f"timeout {RESPONDER_TIMEOUT // 60} min" if active["terminated"] else None)
+            return
+        if elapsed > RESPONDER_TIMEOUT and not active["terminated"]:
+            self.terminate_responder(signal.SIGTERM)
+            active["terminated"] = time.monotonic()
+        elif active["terminated"] and time.monotonic() - active["terminated"] > RESPONDER_KILL_GRACE:
+            self.terminate_responder(signal.SIGKILL)
+        self.send_typing()
+
+    def finish_responder(self, reason=None):
+        active = self.active
+        profile = active.get("profile") or default_profile()
+        author = dict(agent=profile["role"], model=profile["model"], effort=profile["effort"], via="responder")
+        answer = session_id = None
+        detail, limited = "", False
+        try:
+            if active["process"] is not None:
+                # Read the output even after a timeout: the model session id and the limit refusal live there.
+                texts = []
+                for stream in (active["output"], active["errors"]):
+                    stream.seek(0)
+                    texts.append(stream.read().decode(errors="replace"))
+                answer, session_id, failure, detail = harness_result(
+                    profile["harness"], active["process"].returncode, *texts)
+                reason = reason or failure
+                if not reason and len(answer) < 400 and LIMIT_ANSWER.match(answer):
+                    reason, detail = "harness error", answer
+            if reason:
+                answer = None
+                limited = bool(LIMIT.search(detail))
+            self.remember_session(active, session_id, ok=not reason, limited=limited)
+            if limited:
+                log("responder-limit", f"session={active['number']} harness={profile['harness']} "
+                                       f"model={profile['model']} {clip(LIMIT.search(detail)[0], 60)}")
+                answer = limit_message(active["number"], profile, detail, self.ad)
+                author = dict(agent=BRIDGE_AGENT)
+                self.journal(f"Responder session={active['number']}: the subscription limit of {profile['harness']} "
+                             f"({profile['model']}) is reached, the user was told; log {LOG}")
+            elif reason:
+                log("responder-error", f"session={active['number']} harness={profile['harness']} {reason}")
+                answer = say("responder_failed", reason=reason, log=LOG)
+                author = dict(agent=BRIDGE_AGENT)
+                self.journal(f"Responder session={active['number']}: {reason}; log {LOG}")
+            active["author"] = author
+            self.messenger.send(answer, session=int(active["number"]), reply_to=active["job"]["ids"][-1], **author)
+            with self.store.locked():
+                receipts = self.store.read("received.json", {})
+                for receipt in receipts.values():
+                    if receipt["message_id"] in active["job"]["ids"]:
+                        receipt["kind"] = "answered"
+                self.store.write("received.json", receipts)
+            log("responder-done", f"session={active['number']}")
+        except Exception as error:
+            log("responder-delivery-error", safe_error(error))
+            # Preserve the completed response instead of paying for regeneration on transient network errors.
+            if answer:
+                with self.store.locked():
+                    self.store.write("unsent.json", {"session": active["number"], "ids": active["job"]["ids"],
+                                                     "text": answer, "author": active.get("author") or author})
+        finally:
+            active["output"].close()
+            active["errors"].close()
+            self.active = None
+
+    def journal(self, text):
+        try:
+            artel_command("journal", "--agent", SERVICE_AGENT, "--type", "problem", text, timeout=10)
+        except Exception:
+            log("journal-error")
+
+    def remember_session(self, active, session_id, ok, limited):
+        """After a run: keep the model session id, whether it can be resumed, and turns a limit left unanswered."""
+        with self.store.locked():
+            data = self.store.sessions()
+            item = data["sessions"][active["number"]]
+            profile = item.get("responder") or dict(active.get("profile") or default_profile())
+            item["responder"] = profile
+            if profile["harness"] != "claude":
+                item["model_session_id"] = item["model_session_id"] or session_id
+            elif ok or (item["model_session_id"] and claude_transcript(item["model_session_id"]).exists()):
+                profile["started"] = True
+            elif not profile.get("started"):
+                item["model_session_id"] = None   # nothing to resume: the next turn opens a fresh model session
+            if ok:
+                item.pop("unanswered", None)
+            elif limited:
+                item["unanswered"] = list(item.get("unanswered") or []) + active["job"]["texts"]
+            self.store.write("sessions.json", data)
+
+    def retry_unsent(self):
+        with self.store.locked():
+            unsent = self.store.read("unsent.json", None)
+        if not unsent:
+            return False
+        author = unsent.get("author") or dict(agent=RESPONDER["role"], model=RESPONDER["model"],
+                                              effort=RESPONDER["effort"], via="responder")
+        self.messenger.send(unsent["text"], session=int(unsent["session"]), reply_to=unsent["ids"][-1], **author)
+        with self.store.locked():
+            receipts = self.store.read("received.json", {})
+            for receipt in receipts.values():
+                if receipt["message_id"] in unsent["ids"]:
+                    receipt["kind"] = "answered"
+            self.store.write("received.json", receipts)
+            self.store.write("unsent.json", None)
+        # Keep later user messages queued in the same session.
+        key = str(unsent["session"])
+        if key in self.queue:
+            job = self.queue[key]
+            remaining = [(mid, text) for mid, text in zip(job["ids"], job["texts"]) if mid not in unsent["ids"]]
+            if remaining:
+                job["ids"], job["texts"] = map(list, zip(*remaining))
+            else:
+                self.queue.pop(key)
+        return True
+
+    def run(self):
+        with (self.store.path / "bridge.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print("artel tg: the bridge is already running", file=sys.stderr)
+                return 1
+            atomic_write(self.store.path / "bridge.pid", f"{os.getpid()}\n")
+            self.heartbeat()
+            self.recover_queue()
+            self.heartbeater = threading.Thread(target=self.keep_alive, name="channel-alive", daemon=True)
+            self.heartbeater.start()
+            self.typist = threading.Thread(target=self.keep_typing, name="telegram-typing", daemon=True)
+            self.typist.start()
+            self.poller = threading.Thread(target=self.poll, name="telegram-poll", daemon=True)
+            self.poller.start()
+            log("bridge-start", f"pid={os.getpid()} harness={RESPONDER['harness']} model={RESPONDER['model']} "
+                                f"effort={RESPONDER['effort']} role={RESPONDER['role']}")
+            try:   # the bot menu: a model choice as the first command of a new session
+                self.api.call("setMyCommands", {"commands": json.dumps(bot_commands(), ensure_ascii=False)}, timeout=10)
+            except Exception as error:
+                log("commands-error", safe_error(error))
+            try:
+                while not self.stopping.is_set():
+                    try:
+                        moment = time.monotonic()
+                        if moment - self.last_alive >= ALIVE_INTERVAL:
+                            self.heartbeat()
+                        try:
+                            updates = self.updates.get_nowait()
+                        except queue.Empty:
+                            updates = None
+                        if updates is not None:
+                            try:
+                                self.process_batch(updates)
+                            finally:
+                                self.acknowledged.set()
+                        if moment - self.last_channel >= CHANNEL_INTERVAL:
+                            self.last_channel = moment
+                            self.deliver_channel()
+                            self.retry_unsent()
+                        self.check_responder()
+                        if not (self.store.path / "unsent.json").exists() or self.store.read("unsent.json", None) is None:
+                            self.start_responder()
+                    except Exception as error:
+                        log("loop-error", safe_error(error))
+                    self.stopping.wait(.25)
+            finally:
+                self.stopping.set()
+                if self.active:
+                    self.terminate_responder(signal.SIGTERM)
+                    try:
+                        self.active["process"].wait(timeout=RESPONDER_KILL_GRACE)
+                    except subprocess.TimeoutExpired:
+                        self.terminate_responder(signal.SIGKILL)
+                        self.active["process"].wait()
+                    self.active["output"].close()
+                    self.active["errors"].close()
+                # Keep the lock and the alive file until the final long poll has returned.
+                self.poller.join(timeout=POLL_TIMEOUT + 12)
+                self.heartbeater.join(timeout=1)
+                self.typist.join(timeout=4)
+                (self.ad / "channel/bridge.alive").unlink(missing_ok=True)
+                (self.store.path / "bridge.pid").unlink(missing_ok=True)
+                log("bridge-stop")
+            return 0
+
+
+def run_bridge():
+    bridge = Bridge(Store(), Telegram())
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda *_: bridge.stopping.set())
+    return bridge.run()
+
+
+def bridge_pid(store):
+    """pid of the running bridge, or None: bridge.pid is written under bridge.lock and removed at a clean stop."""
+    try:
+        pid = int((store.path / "bridge.pid").read_text())
+        os.kill(pid, 0)
+        return pid
+    except (OSError, ValueError):
+        return None
+
+
+def bridge_busy(store):
+    """A responder is a child process of the bridge; a finished answer not yet sent also counts as work."""
+    pid = bridge_pid(store)
+    if pid and subprocess.run(["pgrep", "-P", str(pid)], capture_output=True).returncode == 0:
+        return True
+    return store.read("unsent.json", None) is not None
+
+
+def restart(store, unit, wait_max=2700, session=None, message=None, pause=5):
+    """Restart the bridge service safely: wait until it has no responder, restart the unit, check in the log that the
+    new bridge started and polls Telegram. Run it outside the bridge's process tree when a responder asks for it:
+    `systemd-run --user --collect artel tg restart`. → 0 restarted, 2 the bridge did not come back."""
+    def tell(text):   # sending needs no running bridge
+        try:
+            Messenger(store, Telegram()).send(text, agent=BRIDGE_AGENT, session=session)
+        except Exception as error:
+            log("restart-message-error", safe_error(error))
+
+    log("restart-waiting-idle", unit)
+    waited = idle = 0
+    while idle < 2 and waited < wait_max:
+        idle = 0 if bridge_busy(store) else idle + 1
+        time.sleep(pause)
+        waited += pause
+    before = len(LOG.read_text(encoding="utf-8").splitlines()) if LOG.exists() else 0
+    done = subprocess.run(["systemctl", "--user", "restart", unit], capture_output=True, text=True)
+    log("restart", f"unit={unit} waited={waited}s rc={done.returncode}")
+    for _ in range(45):   # up to 90 s: the start and the first long poll (25 s)
+        time.sleep(2)
+        fresh = LOG.read_text(encoding="utf-8").splitlines()[before:] if LOG.exists() else []
+        if any(" bridge-start " in line for line in fresh) and any(" poll-result " in line for line in fresh) \
+                and bridge_pid(store):
+            log("restart-ok")
+            tell(message or say("restart_ok"))
+            return 0
+    log("restart-failed", unit)
+    try:
+        artel_command("journal", "--agent", SERVICE_AGENT, "--type", "problem",
+                      f"artel tg restart: the bridge did not start; systemctl --user status {unit}; log {LOG}", timeout=10)
+    except Exception:
+        log("journal-error")
+    tell(say("restart_failed"))
+    return 2
+
+
+def cli(argv=None):
+    parser = argparse.ArgumentParser(prog="artel tg", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    subs = parser.add_subparsers(dest="command", required=True)
+    subs.add_parser("bridge", help="run the bridge (a service)")
+    send = subs.add_parser("send", help="send a message to the user")
+    send.add_argument("text", nargs="?")
+    send.add_argument("--agent", help="author shown in the footer; default $ARTEL_AGENT, then the responder role")
+    group = send.add_mutually_exclusive_group()
+    group.add_argument("--session", type=int)
+    group.add_argument("--new", action="store_true")
+    send.add_argument("--reply-to", type=int)
+    media = send.add_mutually_exclusive_group()
+    media.add_argument("--photo", type=Path)
+    media.add_argument("--doc", type=Path)
+    media.add_argument("--article", metavar="TITLE")
+    send.add_argument("--caption")
+    send.add_argument("--silent", action="store_true")
+    send.add_argument("--model", help="model for the footer; default: the agent's model in config.yaml")
+    send.add_argument("--effort", help="effort for the footer; default: the agent's effort in config.yaml")
+    sessions = subs.add_parser("sessions", help="list sessions")
+    sessions.add_argument("--last", type=int, default=20)
+    show = subs.add_parser("show", help="print the transcript of a session")
+    show.add_argument("session", type=int)
+    subs.add_parser("inbox", help="user messages without an answer")
+    again = subs.add_parser("restart", help="restart the bridge service when it is idle")
+    again.add_argument("--unit", help="systemd --user unit; default artel-<project>-telegram.service")
+    again.add_argument("--session", type=int, help="session for the result message")
+    again.add_argument("--message", help="text for the user on success")
+    again.add_argument("--wait", type=int, default=2700, help="seconds to wait for the responder to finish")
+    args = parser.parse_args(argv)
+    try:
+        configure()
+        if args.command == "bridge":
+            return run_bridge()
+        store = Store()
+        if args.command == "restart":
+            return restart(store, args.unit or f"artel-{PROJECT}-{SETTINGS.get('service') or SERVICE_AGENT}.service",
+                           args.wait, args.session, args.message)
+        if args.command == "send":
+            text = args.caption if args.caption is not None else args.text
+            if text == "-" or (text is None and not sys.stdin.isatty()):
+                text = sys.stdin.read()
+            text = text or ""
+            number, message_id = Messenger(store, Telegram()).send(
+                text, args.agent, args.session, args.reply_to, args.new, args.photo, args.doc, args.silent,
+                article=args.article, model=args.model, effort=args.effort)
+            print(f"session={number} message_id={message_id}")
+        else:
+            with store.locked():
+                if args.command == "sessions":
+                    print(session_list(store, max(1, args.last)))
+                else:
+                    messages = store.messages()
+                    answered = {m.get("reply_to") for m in messages if m["direction"] == "out"}
+                    receipts = store.read("received.json", {})
+                    answered.update(r["message_id"] for r in receipts.values() if r.get("kind") == "answered")
+                    for message in messages:
+                        if args.command == "show" and message["session"] != args.session:
+                            continue
+                        if args.command == "inbox" and (message["direction"] != "in" or message["message_id"] in answered):
+                            continue
+                        print(f"{message['ts']} #{message['session']} {message['agent']} [{message['message_id']}]\n{message['text']}\n")
+        return 0
+    except SystemExit:
+        raise
+    except Exception as error:
+        print(f"artel tg: {safe_error(error)}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli())
