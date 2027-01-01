@@ -2,7 +2,7 @@
 
 > Project constitution. The user writes this file (alone or with the installer, which records their words as close
 > as possible to what they said). Agents do not edit it: only the user changes it, or the partner on the user's word
-> and with a mark. It is the goal of the artel worker and part of its core prompt. Based on this file, the artel worker maintains `agents/rules.md`, where the goal is broken
+> and with a mark. It is the goal of the elder and part of its core prompt. Based on this file, the elder maintains `agents/rules.md`, where the goal is broken
 > down into verifiable rules. The form is free: accurate wording matters more than structure. The sections below are prompts.
 
 ## What should result

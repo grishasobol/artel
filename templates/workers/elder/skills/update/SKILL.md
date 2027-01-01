@@ -1,11 +1,11 @@
 ---
-name: artel-update
-description: A new artel release handled by the artel worker inside a scheduled run: move artel/ with artel update --apply, judge every change of the release against the evidence of this project (adopt, adapt, decline, defer), close the review with artel update --done. Done when artel update prints "up to date" without an open review.
+name: elder-update
+description: A new artel release handled by the elder inside a scheduled run: move artel/ with artel update --apply, judge every change of the release against the evidence of this project (adopt, adapt, decline, defer), close the review with artel update --done. Done when artel update prints "up to date" without an open review.
 argument-hint: [details for this run]
 ---
 # artel · update: a new artel release
 
-If you are not the artel worker yet in this session, read `agents/workers/artel/SKILL.md` first: this skill is
+If you are not the elder yet in this session, read `agents/workers/elder/SKILL.md` first: this skill is
 done as that worker, within its permissions.
 
 By default `artel/` follows the releases of its origin (`artel.update` in `config.yaml`: `release`,

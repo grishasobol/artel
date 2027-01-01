@@ -1,9 +1,9 @@
 # Project rules for {{PROJECT}}
 
-> Working interpretation of `goal.md`, maintained by the artel worker. `goal.md` is the constitution: the user's
+> Working interpretation of `goal.md`, maintained by the elder. `goal.md` is the constitution: the user's
 > words, changed only by the user. This file is the law based on it: what exactly to achieve, how to verify it,
 > what is forbidden, and which thresholds apply. Every rule rests on a quote or fact from `goal.md`; anything
-> the artel worker decided independently is marked “my decision” with a reason. Only the artel worker edits this
+> the elder decided independently is marked “my decision” with a reason. Only the elder edits this
 > file (with a journal entry); the user can, but normally edits `goal.md` instead.
 
 ## What to achieve
@@ -35,4 +35,4 @@ What is forbidden and what requires the user's permission (data, deployment, mon
 - 
 
 ## Change history
-- {{DATE}} · created by the artel worker from `goal.md`.
+- {{DATE}} · created by the elder from `goal.md`.

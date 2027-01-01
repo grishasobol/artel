@@ -20,32 +20,32 @@ fail() { echo "FAIL · $1"; exit 1; }
 has()  { case "$1" in *"$2"*) ;; *) fail "$3: expected “$2” in: $1" ;; esac; }
 hasnt(){ case "$1" in *"$2"*) fail "$3: unexpected “$2”" ;; *) ;; esac; }
 
-# 1 · init lays out the artel worker and links it into every harness
+# 1 · init lays out the elder and links it into every harness
 mkdir -p "$P" && (cd "$P" && python3 "$A" init --force --project mock >/dev/null)
-W="$AD/workers/artel"
+W="$AD/workers/elder"
 for f in SKILL.md core.md permissions.md self.md PLAN.md STATE.md SUMMARY.md VERIFICATION.md \
          skills/setup/SKILL.md skills/iteration/SKILL.md skills/update/SKILL.md; do
-  [ -f "$W/$f" ] || fail "init: agents/workers/artel/$f is missing"
+  [ -f "$W/$f" ] || fail "init: agents/workers/elder/$f is missing"
 done
 [ ! -e "$P/skills/super" ] || fail "init must not create skills/super"
-grep -rn '{{[A-Z_]*}}' "$W" | grep -v 'WINDOW_END\|BUDGET_MIN\|HARD_' && fail "unsubstituted placeholder in the artel worker"
-[ "$(readlink "$P/.claude/skills/artel")" = "../../agents/workers/artel" ] || fail "claude link of the worker"
-[ "$(readlink "$P/.codex/skills/artel-iteration")" = "../../agents/workers/artel/skills/iteration" ] || fail "codex link of a worker skill"
-[ -f "$P/.claude/skills/artel/SKILL.md" ] && [ -f "$P/.gemini/config/skills/artel-setup/SKILL.md" ] || fail "links resolve"
-has "$(head -3 "$P/.claude/skills/artel-update/SKILL.md")" "name: artel-update" "skill name in the frontmatter"
+grep -rn '{{[A-Z_]*}}' "$W" | grep -v 'WINDOW_END\|BUDGET_MIN\|HARD_' && fail "unsubstituted placeholder in the elder"
+[ "$(readlink "$P/.claude/skills/elder")" = "../../agents/workers/elder" ] || fail "claude link of the worker"
+[ "$(readlink "$P/.codex/skills/elder-iteration")" = "../../agents/workers/elder/skills/iteration" ] || fail "codex link of a worker skill"
+[ -f "$P/.claude/skills/elder/SKILL.md" ] && [ -f "$P/.gemini/config/skills/elder-setup/SKILL.md" ] || fail "links resolve"
+has "$(head -3 "$P/.claude/skills/elder-update/SKILL.md")" "name: elder-update" "skill name in the frontmatter"
 for f in SKILL.md core.md permissions.md self.md STATE.md user/plan.md user/notes.md user/profile.md \
          skills/requests/SKILL.md skills/review/SKILL.md; do
   [ -f "$AD/workers/partner/$f" ] || fail "init: agents/workers/partner/$f is missing"
 done
 grep -rn '{{[A-Z_]*}}' "$AD/workers/partner" && fail "unsubstituted placeholder in the partner"
 [ -f "$P/.claude/skills/partner/SKILL.md" ] && [ -f "$P/.codex/skills/partner-requests/SKILL.md" ] || fail "partner links resolve"
-ok "init: the artel worker with core prompt, permissions, self prompt, memory and three skills; /artel and /artel-<skill> linked into every harness"
+ok "init: the elder with core prompt, permissions, self prompt, memory and three skills; /elder and /elder-<skill> linked into every harness"
 
 # The test config is JSON; a stub stands in for the harness.
 cat > "$AD/config.yaml" <<JSON
 {"artel": {"project": "mock", "git": {"autocommit": false}},
  "agents": {
-  "artel":   {"harness": "claude", "model": "opus", "task": "iteration", "schedule": {"at": "00:00"}},
+  "elder":   {"harness": "claude", "model": "opus", "task": "iteration", "schedule": {"at": "00:00"}},
   "partner": {"harness": "claude", "model": "opus", "task": "requests", "schedule": "none", "wake_on_message": true,
               "cmd": ["bash", "$T/partner.sh"], "window": "1m", "hard_limit": "2m"},
   "builder": {"harness": "codex", "model": "gpt-5.6-luna", "cmd": ["bash", "$T/stub.sh"], "window": "1m", "hard_limit": "2m",
@@ -63,21 +63,21 @@ case "$MODE" in
 esac
 SH
 
-# 2 · a new worker under the artel worker, and a skill of it
+# 2 · a new worker under the elder, and a skill of it
 OUT=$(python3 "$A" worker init builder)
 has "$OUT" "workers/builder/core.md" "worker init output"; has "$OUT" "link .claude/skills/builder" "worker init links"
-has "$(cat "$AD/workers/builder/core.md")" "super: artel" "default super"
+has "$(cat "$AD/workers/builder/core.md")" "super: elder" "default super"
 OUT=$(python3 "$A" worker skill builder implement)
 has "$OUT" "workers/builder/skills/implement/SKILL.md" "skill created"
 has "$(cat "$AD/workers/builder/skills/implement/SKILL.md")" "name: builder-implement" "skill frontmatter name"
 [ -f "$P/.opencode/skills/builder-implement/SKILL.md" ] || fail "skill link resolves"
 python3 "$A" worker init "Bad Name" >/dev/null 2>&1 && fail "an invalid worker name must be refused"
-ok "worker init and worker skill: files from templates, super artel by default, links /builder and /builder-implement"
+ok "worker init and worker skill: files from templates, super elder by default, links /builder and /builder-implement"
 
 # 3 · the run prompt names the worker's directory and the skill; a task without a skill file falls back to the core prompt
-OUT=$(python3 "$A" run artel --dry-run)
-has "$OUT" "You are worker artel in project mock" "run prompt"
-has "$OUT" "agents/workers/artel/skills/iteration/SKILL.md" "skill named in the run prompt"
+OUT=$(python3 "$A" run elder --dry-run)
+has "$OUT" "You are worker elder in project mock" "run prompt"
+has "$OUT" "agents/workers/elder/skills/iteration/SKILL.md" "skill named in the run prompt"
 hasnt "$OUT" "{{" "placeholders in the run prompt"
 ok "run prompt: worker, directory, charter and the skill from config.yaml"
 
@@ -94,20 +94,20 @@ has "$OUT" "helper: holds external, which its super builder does not hold" "gran
 sed -i.bak 's/^grants: \[external\]/grants: [launch]/' "$AD/workers/helper/permissions.md" && rm "$AD/workers/helper/permissions.md.bak"
 OUT=$(python3 "$A" worker check); has "$OUT" "no problems" "check after the fix"
 OUT=$(python3 "$A" worker list)
-has "$OUT" "  - artel · claude opus · grants: all" "tree: the artel worker under the user"
+has "$OUT" "  - elder · claude opus · grants: all" "tree: the elder under the user"
 has "$OUT" "  - partner · claude opus · grants: all, own-core, edit-goal, manager-core" "tree: the partner under the user"
-has "$OUT" "    - builder · codex gpt-5.6-luna · grants: create-workers, launch" "tree: builder under artel"
+has "$OUT" "    - builder · codex gpt-5.6-luna · grants: create-workers, launch" "tree: builder under elder"
 has "$OUT" "      - helper · not scheduled · grants: launch" "tree: helper under builder"
 ok "hierarchy: the creator becomes the super, grants are checked up the tree, worker list prints the tree"
 
 # 5 · messages between workers
-OUT=$(ARTEL_AGENT=builder python3 "$A" worker send artel "Please grant edit-plan: my steps finish between your iterations.")
-has "$OUT" "workers/artel/inbox/" "message path"
-OUT=$(python3 "$A" worker inbox artel); has "$OUT" "from: builder" "inbox shows the sender"; has "$OUT" "edit-plan" "inbox shows the text"
-has "$(python3 "$A" run artel --dry-run)" "Your inbox holds 1 unprocessed message" "the run prompt announces the inbox"
-python3 "$A" worker inbox artel --done all >/dev/null
-has "$(python3 "$A" worker inbox artel)" "empty" "inbox after --done"
-ls "$AD/workers/artel/inbox/done/"*.md >/dev/null || fail "a processed message is kept in inbox/done/"
+OUT=$(ARTEL_AGENT=builder python3 "$A" worker send elder "Please grant edit-plan: my steps finish between your iterations.")
+has "$OUT" "workers/elder/inbox/" "message path"
+OUT=$(python3 "$A" worker inbox elder); has "$OUT" "from: builder" "inbox shows the sender"; has "$OUT" "edit-plan" "inbox shows the text"
+has "$(python3 "$A" run elder --dry-run)" "Your inbox holds 1 unprocessed message" "the run prompt announces the inbox"
+python3 "$A" worker inbox elder --done all >/dev/null
+has "$(python3 "$A" worker inbox elder)" "empty" "inbox after --done"
+ls "$AD/workers/elder/inbox/done/"*.md >/dev/null || fail "a processed message is kept in inbox/done/"
 python3 "$A" worker send user "hello" >/dev/null 2>&1 && fail "the user is reached through the channel, not an inbox"
 ok "worker send / inbox: a request to the super lands in its inbox, the run prompt announces it, --done archives it"
 
@@ -123,16 +123,16 @@ has "$(tail -1 "$AD/workers/builder/self.md")" "note" "self.md of the tampering 
 has "$(cat "$AD/journal.md")" "core-restored" "journal entry about the restored files"
 ok "guard: a run that edits its core.md, permissions.md or SKILL.md gets them put back, with a journal entry; self.md is the worker's"
 
-# 7 · worker show prints the identity, with goal.md as part of the artel worker's core prompt
-OUT=$(python3 "$A" worker show artel)
+# 7 · worker show prints the identity, with goal.md as part of the elder's core prompt
+OUT=$(python3 "$A" worker show elder)
 has "$OUT" "CORE PROMPT" "show"; has "$OUT" "GOAL (goal.md, part of the core prompt)" "goal in the core prompt"
-has "$OUT" "skills: artel-iteration, artel-setup, artel-update" "skills in show"
+has "$OUT" "skills: elder-iteration, elder-setup, elder-update" "skills in show"
 ok "worker show: identity, core prompt with goal.md, permissions, self prompt, state, skills"
 
 # 8 · the earlier layout still runs, and adoption moves it into a worker without changing its text
 mkdir -p "$AD/team/old"
 printf '# plan\n- [ ] 01-01 · old · task\n' > "$AD/team/old/PLAN.md"; : > "$AD/team/old/SUMMARY.md"
-printf '%s\n' "---" "agent: old" "sources: [artel/worker]" "artel: abc1234" "compiled: 2026-01-02" "---" "# Agent old" "You sort the archive." > "$AD/agent-old.md"
+printf '%s\n' "---" "agent: old" "sources: [artel/elder]" "artel: abc1234" "compiled: 2026-01-02" "---" "# Agent old" "You sort the archive." > "$AD/agent-old.md"
 has "$(python3 "$A" run old --dry-run)" "Your identity is agents/agent-old.md" "run prompt of the earlier layout"
 ARTEL_AGENT=old python3 "$A" summary add --status done "sorted" >/dev/null
 has "$(cat "$AD/team/old/SUMMARY.md")" "sorted" "summary of the earlier layout"
@@ -172,11 +172,11 @@ echo "The builder rewrote the goal." >> "$ARTEL_AD/../goal.md"
 SH
 python3 "$A" run builder --task implement >/dev/null 2>&1 || fail "run that touches goal.md"
 has "$(cat "$AD/journal.md")" "goal-changed" "a worker without edit-goal that changes goal.md is reported"
-sed -i.bak 's/^grants: \[all\]/grants: [all, edit-goal]/' "$AD/workers/artel/permissions.md" && rm "$AD/workers/artel/permissions.md.bak"
-python3 "$A" worker check >/dev/null || fail "the user may grant an exclusive right to the artel worker"
+sed -i.bak 's/^grants: \[all\]/grants: [all, edit-goal]/' "$AD/workers/elder/permissions.md" && rm "$AD/workers/elder/permissions.md.bak"
+python3 "$A" worker check >/dev/null || fail "the user may grant an exclusive right to the elder"
 sed -i.bak 's/^grants: \[create-workers, launch\]/grants: [create-workers, launch, own-core]/' "$AD/workers/builder/permissions.md" && rm "$AD/workers/builder/permissions.md.bak"
 OUT=$(python3 "$A" worker check 2>&1) && fail "an exclusive right is not covered by the super's all"
-has "$OUT" "builder: holds own-core, which its super artel does not hold" "exclusive grant above the super"
+has "$OUT" "builder: holds own-core, which its super elder does not hold" "exclusive grant above the super"
 ok "partner: laid out by init, on demand without a timer, started by a message; own-core, edit-goal and manager-core are not part of all"
 
 echo "all $n checks passed"

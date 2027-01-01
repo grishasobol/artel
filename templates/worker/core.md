@@ -1,7 +1,7 @@
 ---
 worker: {{AGENT}}
 super: {{SUPER}}
-sources: [artel/worker]
+sources: [artel/elder]
 artel: {{ARTEL_COMMIT}}
 compiled: {{DATE}}
 ---
@@ -12,7 +12,7 @@ compiled: {{DATE}}
      artel/templates/prompts/ (catalogue: artel prompts) and agents/prompts/ only what this worker needs,
      specialize it for the project and remove the comments. The frontmatter says which modules it was compiled
      from, at which artel commit and when; `artel prompts status` reports stale sources. Optional frontmatter key
-     `goal: <path>` names a file that is this worker's goal and belongs to the core prompt (the artel worker has
+     `goal: <path>` names a file that is this worker's goal and belongs to the core prompt (the elder has
      `goal: goal.md`). Target length: 60–120 lines; what the worker does repeatedly goes into skills/, not here. -->
 
 ## Goal
@@ -25,7 +25,7 @@ compiled: {{DATE}}
 - Harness and model: {{HARNESS_NOTES}} <!-- from harness/<name>: tool details the worker must account for -->
 
 ## How to work
-<!-- Distillation of artel/worker: the run protocol (read, understand the task, do it, finish), the evidence and
+<!-- Distillation of artel/elder: the run protocol (read, understand the task, do it, finish), the evidence and
      deviation rules, the commands this worker needs. 15–30 lines. -->
 {{HOW_TO_WORK}}
 

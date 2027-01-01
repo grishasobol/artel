@@ -10,10 +10,10 @@ as that worker, within its permissions. The user's question, if there is one, is
 
 1. **The plan against the facts.** For each task in `user/plan.md`: is it done (the user said so, or the result
    is visible in files), is it still needed, is its date still real? Update “Now”, “Next” and “Waiting for the
-   team”; one line per change in the history. What the team promised and did not deliver goes to the artel
-   worker (`artel worker send artel …`), not to the user.
+   team”; one line per change in the history. What the team promised and did not deliver goes to the
+   elder (`artel worker send elder …`), not to the user.
 2. **Can the team do it?** For every task that remains with the user, ask which part needs no human (finding,
-   collecting, filling in, checking, scheduling, drafting). That part becomes a request to the artel worker,
+   collecting, filling in, checking, scheduling, drafting). That part becomes a request to the elder,
    and the user's task shrinks to the decision.
 3. **What the team sent to the user** since the last review (`artel tg sessions`, `artel tg show N` where the
    Telegram bridge runs; otherwise `agents/channel/archive/` and the journal): take one message from each

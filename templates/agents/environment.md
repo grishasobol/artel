@@ -1,6 +1,6 @@
 # Environment for project {{PROJECT}}
 
-> Collected by the installer and maintained by the artel worker. Workers read the relevant sections
+> Collected by the installer and maintained by the elder. Workers read the relevant sections
 > when choosing a tool or hitting a limit. Update it whenever the environment changes (new model, different
 > quota, different container), with a journal entry.
 

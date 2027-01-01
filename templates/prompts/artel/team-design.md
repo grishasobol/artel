@@ -1,6 +1,6 @@
 ---
 name: artel/team-design
-description: How a super (first of all the artel worker) designs workers and writes them from the prompt library: what a worker consists of (core prompt, permissions, self prompt, memory, skills), roles and slots, harness and model selection, compiling a core prompt (sources, distillation, invariants, provenance), granting permissions, and tuning. For the artel worker and for any worker that holds create-workers.
+description: How a super (first of all the elder) designs workers and writes them from the prompt library: what a worker consists of (core prompt, permissions, self prompt, memory, skills), roles and slots, harness and model selection, compiling a core prompt (sources, distillation, invariants, provenance), granting permissions, and tuning. For the elder and for any worker that holds create-workers.
 requires: [artel/config]
 ---
 
@@ -49,15 +49,15 @@ in `agents/prompts/<name>.md` with the same frontmatter: `artel prompts` shows i
 ## Compiling a core prompt
 1. **Define the worker**: its goal (a lasting result with a check, not a task list), role, area (roadmap steps,
    folders, and files), harness and model, slot, and the skills it will be run for.
-2. **Choose sources.** Usually: `artel/worker` (for everyone), the role module, the harness module the worker
+2. **Choose sources.** Usually: `artel/elder` (for everyone), the role module, the harness module the worker
    uses (its tool details), `artel/delegation` and executor harness modules if the worker delegates, and project
    modules from `agents/prompts/`. Expand `requires`.
-3. **Distil.** From each source, take only what this worker needs. From `artel/worker`, a worker without the
+3. **Distil.** From each source, take only what this worker needs. From `artel/elder`, a worker without the
    `edit-plan` grant does not need `lock roadmap`, and a worker without `ask-user` does not need `ask`. From a
    harness module, a worker does not need session sections if it does not manage sessions. Make it specific:
    instead of "thresholds in the permissions", write the thresholds; instead of "default executor", write the
    model and fallback for this project.
-4. **Do not shorten invariants**: the run protocol and evidence rule (`artel/worker`) and charter prohibitions
+4. **Do not shorten invariants**: the run protocol and evidence rule (`artel/elder`) and charter prohibitions
    (`artel/charter.md` is read by the worker itself, but repeat the rules about sub-agents and other workers'
    directories as they apply to its tools).
 5. **Record provenance** in the frontmatter of `core.md`: `worker`, `super`, `sources` (module list), `artel`
@@ -71,7 +71,7 @@ in `agents/prompts/<name>.md` with the same frontmatter: `artel prompts` shows i
 Sections of `core.md` (the skeleton is `artel/templates/worker/core.md`):
 1. **Goal**: the lasting result the worker exists for, with a check another agent can run.
 2. **Place in the project**: role, area, neighbours, harness and model with tool-specific details.
-3. **How to work**: a distillation of the run protocol and commands from `artel/worker`.
+3. **How to work**: a distillation of the run protocol and commands from `artel/elder`.
 4. **Role**: a distillation of the role module with project parameters (who to delegate to, which models).
 5. **What to know about the project**: facts needed to do the work correctly: data locations, build and
    verification commands, terms, and accepted decisions. A link to a project file is better than a retelling.
@@ -142,7 +142,7 @@ changed; a line the worker keeps in its `self.md` that belongs in its core promp
 3. Write a `prompt-change` journal entry: what changed, why, and which SUMMARY entries should be used to check the effect.
 4. In your `STATE.md`, note that the next 1–2 runs of the worker must be checked.
 5. If it got worse: restore the version from `history/` and record it.
-Your own core prompt and permissions are your super's: the artel worker's belong to the user. Your own way of
+Your own core prompt and permissions are your super's: the elder's belong to the user. Your own way of
 working changes in your `self.md` and skills, with the same snapshot and journal entry.
 
 ## Run parameters in `config.yaml`

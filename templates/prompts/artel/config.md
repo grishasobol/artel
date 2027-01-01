@@ -5,7 +5,7 @@ description: How artel's agents/config.yaml works: the artel section with enviro
 
 # Configuration (`agents/config.yaml`)
 
-Only the artel worker (and installer) edits this file. Sequence: `artel snapshot agents/config.yaml`, edit, record a
+Only the elder (and installer) edits this file. Sequence: `artel snapshot agents/config.yaml`, edit, record a
 `config-change` journal entry, run `artel register` (the dry run prints the next trigger for every timer and structural
 remarks), then `artel register --apply`. Inspect the structure with `artel schedule`: slots with load, agents with
 tasks, timers, and remarks. systemd keeps the schedule inside the container; runs go through
@@ -53,7 +53,7 @@ and 14:30 and enter the queue; at 15:00 the second starts, and as soon as it exi
 starts without waiting for its own scheduled time. A repeated firing for a run that is already working or waiting is
 coalesced: the same run does not need to happen twice in a row. Different tasks of one agent have independent queues.
 See what happened to a slot with `artel slot <name> --history 20`: waits (`waited_sec`), window overruns, kills by the
-limit, and removals by `max_wait`. The artel worker uses this history and the load in `artel schedule` to decide where
+limit, and removals by `max_wait`. The elder uses this history and the load in `artel schedule` to decide where
 to split slots and where to move `window` and `hard_limit`.
 
 How many slots. `artel schedule` counts the number of runs per day and the sum of windows for each slot; if all

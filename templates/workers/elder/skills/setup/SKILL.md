@@ -1,22 +1,22 @@
 ---
-name: artel-setup
-description: The first run of a project (phase 0) by the artel worker: turn goal.md into agents/rules.md, examine the environment, draft the plan, design workers and slots, write their core prompts, permissions and skills, register the schedule. Done when agents/rules.md and the roadmap are filled in, artel worker check passes and the timers are listed.
+name: elder-setup
+description: The first run of a project (phase 0) by the elder: turn goal.md into agents/rules.md, examine the environment, draft the plan, design workers and slots, write their core prompts, permissions and skills, register the schedule. Done when agents/rules.md and the roadmap are filled in, artel worker check passes and the timers are listed.
 argument-hint: [details for this run]
 ---
 # artel · setup: the first run of a project
 
-If you are not the artel worker yet in this session, read `agents/workers/artel/SKILL.md` first: this skill is
+If you are not the elder yet in this session, read `agents/workers/elder/SKILL.md` first: this skill is
 done as that worker, within its permissions.
 
 Indicator: `agents/rules.md` is missing (the installer does not create it; the template is in
 `artel/templates/rules.md`). Two ways to get here:
-- **Timer run started by the installer** (`artel run artel`, the default): the installer has already asked the
+- **Timer run started by the installer** (`artel run elder`, the default): the installer has already asked the
   user the quiz from `artel/docs/install.md` and written the answers into `goal.md` and `agents/environment.md`.
   Ask nothing. Where `goal.md` is silent, decide yourself, mark the decision in `rules.md` as yours, and put the
   open questions into your first message to the user (`artel notify`) and into `planning/STATE.md`. The
   container must be in working state when you finish: workers registered, timers listed, the channel service
   (concierge or Telegram bridge) running.
-- **Live session** (the user invoked `/artel`): ask where information is missing, one question at a time and in
+- **Live session** (the user invoked `/elder`): ask where information is missing, one question at a time and in
   plain language.
 
 1. **Read** `goal.md`, `artel/charter.md`, `agents/environment.md` (the installer filled in what it knew),
@@ -44,7 +44,7 @@ Indicator: `agents/rules.md` is missing (the installer does not create it; the t
    Share a slot only when agents write to the same files; reading, searching, checking, another repository, and
    worktrees in `scratch/` get their own slots so they can run simultaneously. One slot for the whole team is
    the default choice and almost always wrong: parallelize, then monitor `artel schedule`.
-   Put yourself on the schedule too (`artel`, task `iteration`). Keep the channel service: the concierge session
+   Put yourself on the schedule too (`elder`, task `iteration`). Keep the channel service: the concierge session
    (`concierge`) if Claude is available, the Telegram bridge (`telegram`) if Telegram is the user's channel.
    A worker here means a separate scheduled harness run, not a sub-agent of your session.
 6. **Registration.** Run `artel register` (the dry run shows upcoming triggers and structural warnings), then

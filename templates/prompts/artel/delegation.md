@@ -7,7 +7,7 @@ requires: [roles/leader]
 # Delegation in artel
 
 > Terms: in this module and in the `harness/*` modules a "worker" is an executor, a separate harness process or
-> sub-agent that does one assigned part and ends. It is not an artel worker (`agents/workers/<name>/`, an agent
+> sub-agent that does one assigned part and ends. It is not an elder (`agents/workers/<name>/`, an agent
 > with a lasting goal and memory): an executor has no directory, no memory and no rights of its own beyond your brief.
 
 The general leader discipline is in the `roles/leader` module; this module adds what the container and the artel
@@ -71,5 +71,5 @@ higher than `high`; set the model explicitly. Sub-agent spending for codex and a
 
 ## Accounting
 At the end of the run, record in your `STATE.md`: how many workers and of which kinds, quota share before and after
-by harness, what worked well, and what failed. The artel worker uses these entries to rebuild the executor table in the
+by harness, what worked well, and what failed. The elder uses these entries to rebuild the executor table in the
 identity and the schedule.

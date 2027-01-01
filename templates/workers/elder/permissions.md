@@ -3,9 +3,9 @@ worker: artel
 granted_by: user
 grants: [all]
 ---
-# PERMISSIONS · artel worker
+# PERMISSIONS · elder
 
-<!-- Written by the user. `all` means: everything the user allows inside this container; the artel worker grants
+<!-- Written by the user. `all` means: everything the user allows inside this container; the elder grants
      its workers parts of it and never more. -->
 
 - Allowed: everything in the container that advances `goal.md`: packages (`sudo apt`, `npm`, `pip`), services

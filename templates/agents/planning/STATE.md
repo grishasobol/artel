@@ -1,6 +1,6 @@
 # Project state · {{PROJECT}}
 
-Project memory between iterations. Owner: the artel worker. All agents read it at the start of a run to understand
+Project memory between iterations. Owner: the elder. All agents read it at the start of a run to understand
 where the project is and what has been decided. Keep this file short: history lives in `journal.md` and `SUMMARY.md`;
 only current information belongs here.
 
@@ -33,4 +33,4 @@ Last activity: {{DATE}}, system installation.
 - 
 
 ## Continuity
-Last iteration of the artel worker: {{DATE}}. Stopped at: installation complete.
+Last iteration of the elder: {{DATE}}. Stopped at: installation complete.

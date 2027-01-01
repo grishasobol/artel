@@ -53,7 +53,7 @@ AGENTS = {}           # agents of agents/config.yaml: model and effort for messa
 CREDENTIALS = (None, None)   # bot token and chat id; never printed
 # The default responder of a new session. A profile (harness, model, effort, role) is chosen by the first message of
 # a session and stored in sessions.json (`responder`); a started session keeps it.
-RESPONDER = {"harness": "claude", "model": "opus", "effort": "high", "role": "artel"}
+RESPONDER = {"harness": "claude", "model": "opus", "effort": "high", "role": "elder"}
 # A word at the start of the first message → (harness, model). Product names (claude, codex, chatgpt) are absent on
 # purpose: an ordinary message may start with one. Project words: bridge.models in config.yaml (`word: harness/model`,
 # `word: null` removes a default).
@@ -175,9 +175,9 @@ def configure(ad=None, config=None):
     SETTINGS = (((section.get("channel") or {}).get("telegram") or {}).get("bridge") or {})
     AGENTS = config.get("agents") or {}
     # who answers by default: the partner (the user's own worker) where the project has one, otherwise the manager:
-    # the artel worker, or `super` in a project laid out before workers
+    # the elder, or `super` in a project laid out before workers
     manager = ("partner" if (AD / "workers/partner/SKILL.md").exists() else
-               "artel" if (AD / "workers/artel").is_dir() or not (ROOT / "skills/super/SKILL.md").exists() else "super")
+               "elder" if (AD / "workers/elder").is_dir() or not (ROOT / "skills/super/SKILL.md").exists() else "super")
     RESPONDER = {"harness": "claude", "model": "opus", "effort": "high", "role": manager}
     RESPONDER.update({key: str(value) for key, value in (SETTINGS.get("responder") or {}).items() if key in RESPONDER and value})
     MODEL_WORDS = dict(DEFAULT_MODEL_WORDS)

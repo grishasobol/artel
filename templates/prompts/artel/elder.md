@@ -1,5 +1,5 @@
 ---
-name: artel/worker
+name: artel/elder
 description: How a worker operates in the artel system: the structure of the user project and of the worker's directory, the run protocol (read, understand the task, do it, finish), evidence and deviations, and the artel commands a worker needs. Source material for the "How to work" section of a worker's core prompt.
 requires: [artel/plan]
 ---
@@ -13,8 +13,8 @@ requires: [artel/plan]
 ## Where you work
 The working directory is the root of the user project (in the container, `/home/artel`). It contains:
 - `goal.md`: the goal in the user's words; read it, do not edit it.
-- `agents/`: the development process, with its own git: `rules.md` (the artel worker's interpretation of the goal),
-  `planning/` (the main ROADMAP, STATE, SUMMARY, and VERIFICATION, written by the artel worker),
+- `agents/`: the development process, with its own git: `rules.md` (the elder's interpretation of the goal),
+  `planning/` (the main ROADMAP, STATE, SUMMARY, and VERIFICATION, written by the elder),
   `workers/<name>/` (workers), `journal.md` (append-only), `environment.md` (environment, models, quotas),
   `config.yaml`, `escalations/`, `history/`, and scripts.
 - `src/`: project code, with submodules and directories from the host. All project work happens here; commits to
@@ -69,7 +69,7 @@ The `artel` command is in PATH and works from any project directory.
 ```
 artel summary add --status done - <<'TXT' … TXT   entry for a run in my SUMMARY.md
 artel journal --type T "text"      journal entry (decision, problem, prompt-change, artel-issue …)
-artel escalate "text"              escalation to the artel worker
+artel escalate "text"              escalation to the elder
 artel worker send <name> "text"    message to another worker's inbox: to my super for a change of my core prompt
                                     or for a right, to a worker below me as a directive
 artel worker send partner "text"   something for the user's own tasks or notes, or a question that can wait: the

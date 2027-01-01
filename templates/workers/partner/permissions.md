@@ -5,16 +5,16 @@ grants: [all, own-core, edit-goal, manager-core]
 ---
 # PERMISSIONS · partner
 
-<!-- Written by the user. The partner holds what the artel worker holds, and three rights nobody else has:
-     own-core (its own core.md, permissions.md, SKILL.md), edit-goal (goal.md), manager-core (the artel worker's
+<!-- Written by the user. The partner holds what the elder holds, and three rights nobody else has:
+     own-core (its own core.md, permissions.md, SKILL.md), edit-goal (goal.md), manager-core (the elder's
      core.md, permissions.md, SKILL.md). Each of the three is used only on the user's word in a conversation. -->
 
-- Allowed: everything the artel worker is allowed (`agents/workers/artel/permissions.md`): packages, services,
+- Allowed: everything the elder is allowed (`agents/workers/elder/permissions.md`): packages, services,
   scripts, `agents/config.yaml` and the schedule, creating workers and writing their core prompts, permissions
   and skills, starting workers and one-off agents.
 - Allowed on the user's word only, with a snapshot and the user's words in the journal: editing `goal.md`; your
-  own `core.md`, `permissions.md` and `SKILL.md`; the artel worker's `core.md`, `permissions.md` and `SKILL.md`.
-- Forbidden: the same as for the artel worker: raising quota thresholds or budgets above those in
+  own `core.md`, `permissions.md` and `SKILL.md`; the elder's `core.md`, `permissions.md` and `SKILL.md`.
+- Forbidden: the same as for the elder: raising quota thresholds or budgets above those in
   `agents/rules.md`; disabling the communication channel or human-gates; bypassing subscription limits or
   enabling paid continuations; destructive operations on project data outside `scratch/` without the user's
   permission; editing `artel/` by hand. Also: starting a management iteration or project work on your own

@@ -523,7 +523,7 @@ Success criteria:
 - `artel commit` refuses to commit an added line that matches a high-tier secret pattern and reports file
   and line without the value.
 - The library has `procedures/unattended-decisions`, `procedures/plan-review` and
-  `procedures/health-check`; the charter names one-way doors; `artel/worker` names the stop rules.
+  `procedures/health-check`; the charter names one-way doors; `artel/elder` names the stop rules.
 Steps:
 - [~] 12-01 · lead, since 2026-11-13 (the JSONL writer and tolerant reader exist as `jsonl_append` and
       `jsonl_read`, checked in `tests/telemetry-smoke.sh`, see 06-01; the guard on free text is open) · Write guard: one writer in `bin/artel` for agent-written text and JSONL records rejects
@@ -540,12 +540,12 @@ Steps:
       anything outside the agent's sphere) as always escalated, and the rule "delete only what you can show
       you created". Source: gstack `autoplan/SKILL.md` 915-1024, `scripts/one-way-doors.ts`,
       `lib/staging-guard.ts`. Done when: `artel prompts` lists the module, grep finds "one-way" in `charter.md`,
-      and the super skill and `artel/worker` reference the module.
-- [ ] 12-03 · lead · Stop rules in `artel/worker`: three refuted root-cause hypotheses end the attempt; in a
+      and the super skill and `artel/elder` reference the module.
+- [ ] 12-03 · lead · Stop rules in `artel/elder`: three refuted root-cause hypotheses end the attempt; in a
       fix loop, a risk score (reverts, fixes touching more than three files, edits to unrelated files) above
       20% or 50 fixes in one run ends it; the run ends `blocked` with the evidence and an escalation instead
       of another attempt. Source: gstack `investigate/SKILL.md` 960-975, `qa/SKILL.md` 1585-1600. Done when:
-      grep finds both rules in `artel/worker.md` and the outcome name matches the phase 6 vocabulary.
+      grep finds both rules in `artel/elder.md` and the outcome name matches the phase 6 vocabulary.
 - [ ] 12-04 · worker · Secret check in `cmd_commit`: high-tier patterns ported from gstack
       `lib/redact-patterns.ts` (with its MIT notice) scan the added lines of the staged diff of `agents/` and
       the root; a hit blocks that commit and writes an escalation with file and line, never the value; the
@@ -738,16 +738,16 @@ Steps:
 - [x] 15-04 · lead · Workers: `agents/workers/<name>/` (`SKILL.md`, `core.md`, `permissions.md`, `self.md`, memory,
       `inbox/`, `skills/`), the tree of supers, grants, messages between workers, harness links `<worker>` and
       `<worker>-<skill>`, the guard of the super's files in `artel run`, `run_as`, adoption of the earlier layout;
-      the super agent renamed the artel worker with `goal.md` as its goal and its skill text split into a core
-      prompt and the skills `setup`, `iteration`, `update`; charter, `artel/worker`, `artel/team-design`,
+      the super agent renamed the elder with `goal.md` as its goal and its skill text split into a core
+      prompt and the skills `setup`, `iteration`, `update`; charter, `artel/elder`, `artel/team-design`,
       `artel/plan`, `artel/config`, README, `docs/install.md` and the installer skill in these terms.
       Evidence: `bash tests/worker-smoke.sh` → `all 8 checks passed`, eight runs in a row (init layout and links,
       worker init and skill, run prompt, hierarchy and grants, inbox, guard, show, earlier layout and adoption).
       Mock project with the real config template (`artel init --force`): `artel worker list` prints `- artel ·
-      claude opus · grants: all · start 14.2 KB · skills: iteration, setup, update`, `artel run artel --dry-run`
-      prints the prompt “You are worker artel … do your skill “iteration” (agents/workers/artel/skills/iteration/
+      claude opus · grants: all · start 14.2 KB · skills: iteration, setup, update`, `artel run elder --dry-run`
+      prints the prompt “You are worker elder … do your skill “iteration” (agents/workers/elder/skills/iteration/
       SKILL.md)”, `artel register` lists `artel: slot main · task iteration`, `.claude/skills/` holds `artel`,
-      `artel-iteration`, `artel-setup`, `artel-update` as links into `agents/workers/artel/`.
+      `elder-iteration`, `elder-setup`, `elder-update` as links into `agents/workers/elder/`.
       Found by the new test: `artel run` ended with a traceback about once in five short runs, because the cgroup
       of a finished scope was looked up twice and vanished in between (present since the scope was introduced);
       fixed by one lookup.
@@ -758,7 +758,7 @@ Steps:
       `user/profile.md`, skills `requests` and `review`), laid out by `artel init`; `schedule: none` (no timer)
       and `wake_on_message` in `bin/artel`; rights that `all` does not include; a journal report when `goal.md`
       changes during a run of a worker without `edit-goal`; the bridge answers as the partner; charter, README,
-      `docs/install.md`, `artel/channel`, `artel/worker`, `artel/config` and the artel worker's core prompt name it.
+      `docs/install.md`, `artel/channel`, `artel/elder`, `artel/config` and the elder's core prompt name it.
       Evidence: `bash tests/worker-smoke.sh` → `all 9 checks passed`, three runs in a row; check 9: `artel register`
       prints `partner: slot none · on demand, no timer · started by a message to the worker`, `artel worker send
       partner …` starts a run that sees the message, the partner's edit of its own `core.md` stays and its edit of
@@ -766,7 +766,7 @@ Steps:
       `own-core` on a worker whose super holds only `all` fails `artel worker check`.
       `bash tests/telegram-smoke.sh` → `all 76 checks passed` (the default responder is `partner` where
       `agents/workers/partner/SKILL.md` exists).
-      Found while writing it, in 15-04 as committed: the artel worker's own files were not guarded, because its
+      Found while writing it, in 15-04 as committed: the elder's own files were not guarded, because its
       grant `all` counted as `own-core`; and the guard would silently discard an edit a super made while its
       worker ran. Both fixed here: exclusive grants, and the replaced text kept in `agents/history/`.
       Not ported from the source project: the wake-up service with its own unit (the run of the entry is used),
@@ -777,7 +777,7 @@ Steps:
 - [ ] 15-08 · lead · The partner in a live project for two weeks: is `user/plan.md` current after each
       conversation, do workers send to its inbox, does the user get fewer and better messages.
 - [ ] 15-05 · lead · A live project moved from the earlier layout with `artel worker init --adopt`, and a week
-      of runs of the artel worker on the split text (core prompt and three skills): does an iteration still do
+      of runs of the elder on the split text (core prompt and three skills): does an iteration still do
       everything the single skill did.
 - [ ] 15-06 · worker · The role and harness modules say "worker" for an executor process (55 places); a note at
       the top of `roles/leader` and `artel/delegation` separates the terms for now. Rename to "executor".

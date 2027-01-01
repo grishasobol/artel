@@ -1,11 +1,11 @@
 ---
-name: artel-iteration
-description: One management iteration of the artel worker (every scheduled run after the first): collect the results of workers, assess them against evidence, consolidate the plans, correct core prompts, permissions, skills, slots, schedule and scripts, report to the user, wrap up. Done when the mark is set, STATE.md says what to check next and the SUMMARY entry is written.
+name: elder-iteration
+description: One management iteration of the elder (every scheduled run after the first): collect the results of workers, assess them against evidence, consolidate the plans, correct core prompts, permissions, skills, slots, schedule and scripts, report to the user, wrap up. Done when the mark is set, STATE.md says what to check next and the SUMMARY entry is written.
 argument-hint: [details for this run]
 ---
 # artel · iteration: one management iteration
 
-If you are not the artel worker yet in this session, read `agents/workers/artel/SKILL.md` first: this skill is
+If you are not the elder yet in this session, read `agents/workers/elder/SKILL.md` first: this skill is
 done as that worker, within its permissions.
 
 One run is one management iteration. If `agents/rules.md` is missing, this is the first run of the project: do

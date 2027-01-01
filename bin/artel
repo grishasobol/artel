@@ -239,8 +239,8 @@ def team_dir(ad: Path) -> Path:
 # ───────────────────────── workers ─────────────────────────
 # A worker is an agent whose goal and memory outlive one session, harness or model: a directory agents/workers/<name>/
 # with its identity (SKILL.md), core prompt and permissions (written by its super), self prompt, memory and skills.
-# Two workers are laid out by `artel init`: the artel worker (the manager) and the partner (the user's own worker).
-MANAGER = "artel"                     # the manager worker; its super is the user
+# Two workers are laid out by `artel init`: the elder (the manager) and the partner (the user's own worker).
+MANAGER = "elder"                     # the manager worker; its super is the user
 MANAGER_NAMES = (MANAGER, "super")    # "super" is the manager in a project laid out before workers
 WORKER_GUARDED = ("SKILL.md", "core.md", "permissions.md")   # written by the worker's super, never by the worker
 WORKER_START = ("SKILL.md", "core.md", "permissions.md", "self.md", "STATE.md", "PLAN.md")   # read at every start
@@ -571,7 +571,7 @@ def cmd_skills(a) -> None:
         stale = origin.get(rel) == sha256_text(cur) or any(
             skill_matches_template(v, cur, mapping) for v in template_versions(sh, f"templates/skills/{rel}"))
         if stale and rel == "super/SKILL.md" and not worker_dir(ad, MANAGER).is_dir():
-            own.append(rel)   # the manager's only identity until the project moves to workers (artel worker init artel --adopt super)
+            own.append(rel)   # the manager's only identity until the project moves to workers (artel worker init elder --adopt super)
         elif stale:
             to_remove.append(rel)
             report.append(f"- {rel}: untouched copy of a skill no longer in templates; will be removed")
@@ -665,7 +665,7 @@ def cmd_prompts(a) -> None:
     mods = prompt_modules(ad)
     if a.sub == "show":
         if not a.name:
-            die("specify a module: artel prompts show artel/worker")
+            die("specify a module: artel prompts show artel/elder")
         name = a.name[:-3] if a.name.endswith(".md") else a.name
         if name not in mods:
             die(f"module {name} not found; catalog: artel prompts")
@@ -1117,7 +1117,7 @@ def cmd_init(a) -> None:
                  "  artel command not in PATH yet: open a new shell (PATH line added to ~/.profile and ~/.bashrc)\n" if path_lines else
                  f"  artel command not in PATH: export PATH={sh / 'bin'}:$PATH\n")
     print(f"\nDone: {root}\n  goal.md       project goal (written by the user with the installer)\n  agents/       plans, journal, config, prompts (its own git)\n"
-          f"  agents/workers/  workers: the artel worker (/artel) manages the rest, the partner (/partner) is the user's own; each is a skill in every harness\n"
+          f"  agents/workers/  workers: the elder (/elder) manages the rest, the partner (/partner) is the user's own; each is a skill in every harness\n"
           f"  skills/       project skills such as consilium (/consilium), linked into every harness (artel link updates links)\n  artel/        artel system (submodule at a release of its origin; artel update); prompt library templates/prompts (artel prompts)\n"
           f"  src/          project repositories (submodules or mounts)\n" + path_hint)
 
@@ -1161,15 +1161,15 @@ def cmd_cheatsheet(a) -> None:
         ("status", "artel env · artel quota · cat agents/planning/STATE.md", "environment, quotas, position"),
         ("schedule", "artel schedule · systemctl --user list-timers 'artel-*'", "slots, agents, next runs"),
         ("talk", "claude, then /partner [message]", "your own worker: your tasks, notes, anything about the project"),
-        ("manage", "claude, then /artel [message]", "live session with the artel worker; /<worker> for any other"),
-        ("run now", "artel run artel · artel run <worker> [--task <t>]", "outside the schedule; --dry-run"),
+        ("manage", "claude, then /elder [message]", "live session with the elder; /<worker> for any other"),
+        ("run now", "artel run elder · artel run <worker> [--task <t>]", "outside the schedule; --dry-run"),
         ("workers", "artel worker list · artel worker show <name>", "who exists, under whom, with which rights"),
         ("logs", f"journalctl --user -u '{c}-*' -f · agents/state/logs/", "units; one file per run"),
         ("journal", "tail -40 agents/journal.md · artel journal \"<text>\"", "decisions and events"),
         ("pause", f"systemctl --user stop '{c}-*.timer'", "resume: artel register --apply"),
         ("stop all", "artel unregister", "back: artel register --apply"),
-        ("goal", "edit goal.md, then /artel \"goal.md changed\"", "or a message in the channel"),
-        ("update", "artel update · artel update --apply", "artel releases; the artel worker does this in its runs"),
+        ("goal", "edit goal.md, then /elder \"goal.md changed\"", "or a message in the channel"),
+        ("update", "artel update · artel update --apply", "artel releases; the elder does this in its runs"),
         ("snapshot", f"incus snapshot create|restore|list {c} [<name>]", "rollback point"),
         ("container", f"incus stop|start {c} · incus delete -f {c}", "the project lives inside"),
         ("logins", f"install/auth-transfer.sh {c} --check", "per harness, from the host clone"),
@@ -1449,7 +1449,7 @@ def failures_update(ad: Path, agent: str, ok: bool) -> int:
 
 def alert_run_failure(ad: Path, s: dict, agent: str, a_def: dict, harness: str, outcome: str, detail: str,
                       logfile: Path, streak: int) -> None:
-    """Manager (the artel worker): every failure (error/killed) is sent to the user; otherwise it is visible only in the journal.
+    """Manager (the elder): every failure (error/killed) is sent to the user; otherwise it is visible only in the journal.
     Worker: after FAILURE_STREAK_PAUSE consecutive failures, notify the user and skip timer runs
     until the count is reset (`artel run <agent> --force` or success)."""
     is_super = is_manager(agent) or bool(a_def.get("alert_failures"))
@@ -1653,7 +1653,7 @@ def worker_init(ad: Path, s: dict, name: str, sup: str | None, adopt: str | None
     the earlier layout (team/<old>/, agent-<old>.md or skills/<old>/SKILL.md) into the directory, text unchanged."""
     if not re.fullmatch(WORKER_NAME_RE, name) or name == "user":
         die("worker name: lowercase Latin letters, digits, hyphens, no spaces; for example builder")
-    # by default the creator is the super: a worker for what it creates, the artel worker for what the user creates
+    # by default the creator is the super: a worker for what it creates, the elder for what the user creates
     sup = sup or ("user" if is_manager(name) else creator if creator_is_worker(ad, creator) else MANAGER)
     if sup != "user" and sup != name and not worker_dir(ad, sup).is_dir() and not is_manager(sup):
         die(f"super {sup!r} is not a worker (artel worker list)")
@@ -1695,8 +1695,8 @@ def worker_init(ad: Path, s: dict, name: str, sup: str | None, adopt: str | None
 
 
 def worker_layout(sh: Path, dest: Path, mapping: dict, skills: bool = True) -> list[str]:
-    """Copy the files a worker directory lacks: first templates/workers/<name>/ (a worker artel ships, such as the
-    artel worker), then the common templates/worker/. → created paths relative to dest."""
+    """Copy the files a worker directory lacks: first templates/workers/<name>/ (a worker elder ships, such as the
+    elder), then the common templates/worker/. → created paths relative to dest."""
     created: list[str] = []
     for tpl in (sh / "templates" / "workers" / dest.name, sh / "templates" / "worker"):
         for f in sorted(p for p in tpl.rglob("*") if p.is_file()) if tpl.is_dir() else []:
@@ -5054,7 +5054,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("sub", choices=["init", "skill", "list", "show", "check", "send", "inbox"])
     sp.add_argument("name", nargs="?", help="worker name (send: the recipient)")
     sp.add_argument("text", nargs="?", help="skill: the skill name; send: the text or - for stdin")
-    sp.add_argument("--super", help="init: the worker's super (default: the artel worker; for it, the user)")
+    sp.add_argument("--super", help="init: the worker's super (default: the elder; for it, the user)")
     sp.add_argument("--adopt", nargs="?", const="", help="init: move the memory and identity of an agent of the earlier layout "
                                                           "(team/<old>/, agent-<old>.md, skills/<old>/); default: the same name")
     sp.add_argument("--done", help="inbox: move a processed message (id prefix, or all) to inbox/done/")
@@ -5155,7 +5155,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("prompts", help="prompt library: list | show <module> | status (identity sources)")
     sp.add_argument("sub", nargs="?", choices=["list", "show", "status"], default="list")
-    sp.add_argument("name", nargs="?", help="for show: module name, for example artel/worker or project/build")
+    sp.add_argument("name", nargs="?", help="for show: module name, for example artel/elder or project/build")
     sp.set_defaults(fn=cmd_prompts)
 
     sp = sub.add_parser("schedule", help="project schedule: slots and load, agents and tasks, timers, structural notes")

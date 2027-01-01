@@ -12,19 +12,19 @@ a Git repository with submodules.
 
 | where | what it is | who writes |
 |---|---|---|
-| `goal.md` | project constitution and the artel worker's goal: the user's goal in their words, boundaries, communication mode | only the user (the partner on the user's word) |
+| `goal.md` | project constitution and the elder's goal: the user's goal in their words, boundaries, communication mode | only the user (the partner on the user's word) |
 | `agents/` | development process: `rules.md`, `planning/`, `workers/<name>/`, `journal.md`, `environment.md`, `config.yaml`, `prompts/` (project modules), `escalations/`, `history/`, scripts; its own Git repository | agents under the rules below |
 | `agents/workers/<name>/` | a worker: `SKILL.md` (identity), `core.md`, `permissions.md`, `self.md`, memory (`PLAN.md`, `STATE.md`, `SUMMARY.md`, `VERIFICATION.md`), `inbox/`, `skills/`, its scripts and data | `SKILL.md`, `core.md`, `permissions.md`: the worker's super; the rest: the worker |
-| `skills/` | project skills for every harness, such as `consilium`; workers appear in the harnesses as links to their directories (`artel link`) | the artel worker |
+| `skills/` | project skills for every harness, such as `consilium`; workers appear in the harnesses as links to their directories (`artel link`) | the elder |
 | `src/` | project code: Git submodules and host-mounted directories; all project work happens here, commits from `src/<repository>` | workers |
-| `artel/` | the artel system (submodule, `$ARTEL_HOME`) at a release of its origin: this charter, the `artel` command (in PATH), prompt library, templates | `artel update`, run by the artel worker; nobody by hand: record a defect or feature request with `artel journal --type artel-issue` |
+| `artel/` | the artel system (submodule, `$ARTEL_HOME`) at a release of its origin: this charter, the `artel` command (in PATH), prompt library, templates | `artel update`, run by the elder; nobody by hand: record a defect or feature request with `artel journal --type artel-issue` |
 | `scratch/` | drafts, worktrees, large data; outside Git | anyone |
 
 ## Workers
 A **worker** is an agent whose goal and memory outlive one session, harness or model. Every process that reads
 a worker's directory is that worker, whether a scheduled run or a live session (`/<name>` in any harness). The
 user is a worker too, with one difference: nobody is above them. A worker consists of:
-- **Super.** The worker that manages it; for the artel worker it is the user. A super may hand a worker over to
+- **Super.** The worker that manages it; for the elder it is the user. A super may hand a worker over to
   another worker, so the hierarchy is a tree that ends at the user.
 - **Core prompt** (`core.md`). The worker's goal and the description of its work. Written by its super; the
   worker cannot change it and asks its super for a change (`artel worker send <super> …`).
@@ -42,15 +42,15 @@ The identity of a worker is all of the above together. `artel run` puts back `SK
 ## Ownership principle
 Atomicity comes from ownership, not locks: each file has one author. A worker writes only in its directory
 `agents/workers/<name>/` (except the three files of its super), the append-only journal, the `inbox/` of
-another worker through `artel worker send`, and its own `src/` area. The artel worker assembles the main
+another worker through `artel worker send`, and its own `src/` area. The elder assembles the main
 files in `agents/planning/` from the workers' files. There is one exception: the `edit-plan` grant in the
 worker's permissions allows changing the statuses of its own steps in `ROADMAP.md` under
 `artel lock roadmap -- …`. Without that grant, there is no permission. `artel lock` does not check permissions;
-this is an agreement that the artel worker monitors through the journal and history.
+this is an agreement that the elder monitors through the journal and history.
 
 ## Who is who
 - **User.** Sets the goal in `goal.md`, answers occasional questions, and receives reports. Their time is valuable.
-- **Artel worker** (`/artel`, `agents/workers/artel/`). Manager; its goal is `goal.md` and its super is the
+- **Elder** (`/elder`, `agents/workers/elder/`). Manager; its goal is `goal.md` and its super is the
   user. It turns `goal.md` into `agents/rules.md`, maintains the main plan, schedules the runs of workers, of
   one-off agents, of scripts and of itself, creates workers and writes their core prompts, permissions and
   skills, monitors quotas, and talks to the user. Within `goal.md`, it may do anything in the container; it
@@ -59,8 +59,8 @@ this is an agreement that the artel worker monitors through the journal and hist
   is the user. It keeps the user's own memory in the project (their tasks, notes, what is known about them, in
   `user/` of its directory), moves the user along, checks what the team hands to them, and passes to the team
   what needs no human. It is not scheduled: the user starts it, and a message to its inbox starts a short run.
-  It holds the rights of the artel worker and, alone and only on the user's word, edits `goal.md`, its own core
-  prompt and permissions, and the artel worker's.
+  It holds the rights of the elder and, alone and only on the user's word, edits `goal.md`, its own core
+  prompt and permissions, and the elder's.
 - **Workers.** Each run is a separate process with no memory of the past beyond the files. It does one
   task and ends by writing to its `SUMMARY.md`.
 - **One-off agents and scripts.** An entry of the schedule with a prompt or a command and no directory: a single
@@ -75,7 +75,7 @@ this is an agreement that the artel worker monitors through the journal and hist
 
 ## Rules for all agents
 - Do not edit `goal.md`, `rules.md`, `config.yaml`, `skills/`, `artel/`, another worker's directory, your own
-  `SKILL.md`, `core.md` and `permissions.md`, or `planning/`, unless your permissions say so. Nobody but the artel worker may change the
+  `SKILL.md`, `core.md` and `permissions.md`, or `planning/`, unless your permissions say so. Nobody but the elder may change the
   structure of `ROADMAP.md` (phases, IDs, criteria).
 - Do not perform destructive operations on Git or project data without explicit permission in your permissions.
 - Do not load secrets into context or print them (`auth.json`, `~/.codex/auth.json`,
@@ -84,7 +84,7 @@ this is an agreement that the artel worker monitors through the journal and hist
   purchases) require explicit permission in your permissions.
 - Do not launch other workers or agents unless your permissions allow it (`launch`). Separate harness processes
   as executors of a subtask are allowed if your permissions allow them.
-- **Sub-agents, for every worker including the artel worker:** built-in harness sub-agents (Claude's Agent tool, `spawn_agent` in
+- **Sub-agents, for every worker including the elder:** built-in harness sub-agents (Claude's Agent tool, `spawn_agent` in
   Codex, `invoke_subagent` in agy) may use only models no higher than `sonnet`, luna (`gpt-5.6-luna`,
   `gpt-6-luna`), or `gemini flash`, with effort no higher than `high`. A sub-agent on opus, fable, sol, astra,
   terra, argon, or pro is forbidden: it burns through a five-hour subscription window in minutes. If the
@@ -98,7 +98,7 @@ this is an agreement that the artel worker monitors through the journal and hist
 
 ## Where the rest lives
 - The worker's directory: goal, run protocol, role, project knowledge, permissions, skills.
-- Prompt library `artel/templates/prompts/` (catalogue `artel prompts`): `artel/worker` worker protocol and
+- Prompt library `artel/templates/prompts/` (catalogue `artel prompts`): `artel/elder` worker protocol and
   commands, `artel/plan` planning, `artel/channel` user communication, `artel/config` configuration and
   scheduling, `artel/environment` environment and quotas, `artel/delegation` and `roles/leader` delegation,
   `harness/*` harness runs, `procedures/*` procedures.

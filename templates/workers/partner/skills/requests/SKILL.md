@@ -11,8 +11,8 @@ as that worker, within its permissions.
 For every message of `artel worker inbox partner`:
 1. **Check the facts** in the sender's files (its SUMMARY, the artifact, the source it names) before anything
    becomes the user's task: a mistake of an agent must not become the user's work.
-2. **Can the team do it?** The part that needs no human goes back: to the sender, or to the artel worker
-   (`artel worker send artel …`). The user keeps only the decision, the signature, the sending, or what is
+2. **Can the team do it?** The part that needs no human goes back: to the sender, or to the elder
+   (`artel worker send elder …`). The user keeps only the decision, the signature, the sending, or what is
    theirs to learn.
 3. **Decide by the user's limits** (`user/plan.md`, `user/profile.md`, `goal.md`, `agents/rules.md`): at most
    three things in “Now”, within the time the user gives, nothing during quiet hours unless it is urgent by the

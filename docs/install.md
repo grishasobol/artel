@@ -2,20 +2,20 @@
 
 This document is followed by an LLM in the user's harness (claude, codex, agy, or opencode), opened in a clone
 of the artel repository on a Linux machine. Entry point: the `/artel-create` skill. The document has two parts:
-how to perform the installation in quiz mode and what the artel worker is, which then runs the project.
+how to perform the installation in quiz mode and what the elder is, which then runs the project.
 
 ## 0. Conduct
 
 - **You are the installer.** Your job is to find out what the user wants, prepare a container with a team of workers,
-  and hand the work to the artel worker. You do not write the project plan or assemble the team of workers: the artel
+  and hand the work to the elder. You do not write the project plan or assemble the team of workers: the artel
   agent does that on its first run (part 2).
 - **The default path, not the only one.** Everything below is the default scenario: the image from
   `provision-base.sh`, a container from `artel-up.sh`, user `artel`, the home directory as the project, the
-  first run of the artel worker started by you. At any step the user may want something else: a container they
+  first run of the elder started by you. At any step the user may want something else: a container they
   already have (section 8), another user name, their own mounts and limits, a login done by hand, a different
   schedule. Follow their wish: use the scripts' options where they exist (`--user`, `--image`, `--mount`,
   `--skip`, `--only`) and skip a script when it does not fit; record every deviation in `agents/environment.md`
-  so the artel worker knows. What never changes is the end state in step 7: a working container, agents on the
+  so the elder knows. What never changes is the end state in step 7: a working container, agents on the
   schedule, the cheat sheet in the user's hands.
 - **The user is not an expert.** Not in Incus, artel, or possibly the project's subject area. Do not use
   technical terms without explaining them. Explain a "container" as a separate small computer inside this
@@ -26,7 +26,7 @@ how to perform the installation in quiz mode and what the artel worker is, which
   that installs or changes anything on the machine (installing packages, creating a container, copying keys), say
   in one sentence what you will do and wait for consent.
 - **The user's words are material for `goal.md`.** Record their wording as close as possible to what they said:
-  the artel worker will rely on it as a constitution. Mark your own generalizations as your own.
+  the elder will rely on it as a constitution. Mark your own generalizations as your own.
 - **Secrets.** Never read or print files containing keys or tokens (`~/.codex/auth.json`,
   `~/.claude/.credentials.json`, and similar). Scripts handle the transfer without showing them. If the user
   pasted a token into the chat, ask them not to do that again and to put it in a file.
@@ -127,7 +127,7 @@ Explain that an `artel-<name>` container will be created, and clarify each item 
    [--gpu] [--user <name>] [--image <alias>]`. The script creates the container, mounts folders, clones artel
    into the user's home directory (`/home/artel/artel` for the default user; the user name comes from the
    image's `artel.user` property, `--user` overrides it), puts the clone at the latest release of its origin
-   and runs `artel init` there. The artel worker keeps `artel/` at the latest release afterwards (part 2). If the
+   and runs `artel init` there. The elder keeps `artel/` at the latest release afterwards (part 2). If the
    user wants another version, `--artel-ref <branch|tag|commit>` installs it: the project then follows that
    branch, or stays pinned to that tag or commit (`artel.update` in `agents/config.yaml`). Every `sudo -iu artel`
    below uses that name. This lays out the home folder: a git repository with an allowlist, `artel` and `agents`
@@ -205,27 +205,27 @@ leave them.
    file pull`, edit on the host, `incus file push` and the same `chown`. Helper module:
    `templates/prompts/artel/environment.md`.
 3. **config.yaml.** In `agents/config.yaml`: `channel.quiet_hours`, Telegram (`dedicated_bot`, the `telegram`
-   bridge service and its responder, step 5), `harness`/`model` for `artel`
+   bridge service and its responder, step 5), `harness`/`model` for `elder`
    and `partner` (choose from those logged in; default to claude opus) and for `concierge` (the concierge requires Claude; if
    Claude is unavailable, disable it with `enabled: false`). Do not touch the schedule or workers: that is
-   the artel worker's job.
+   the elder's job.
 4. **Commit.** `incus exec artel-<name> -- sudo -iu artel artel commit -m "installation"`.
 
-## 7. First run of the artel worker and hand-over
+## 7. First run of the elder and hand-over
 
-The installation is not finished when the container exists. It is finished when the artel worker has done its
+The installation is not finished when the container exists. It is finished when the elder has done its
 first run and the agents are on the schedule. You start that run yourself; the user does not have to enter the
 container and talk to anyone.
 
-1. **Start.** `incus exec artel-<name> -- sudo -iu artel artel run artel`. It takes 10–40 minutes (the window of its
+1. **Start.** `incus exec artel-<name> -- sudo -iu artel artel run elder`. It takes 10–40 minutes (the window of its
    slot), longer than a tool call may last, so start it detached and poll:
-   `incus exec artel-<name> -- sudo -iu artel sh -c 'nohup artel run artel >/dev/null 2>&1 &'`; progress is in
+   `incus exec artel-<name> -- sudo -iu artel sh -c 'nohup artel run elder >/dev/null 2>&1 &'`; progress is in
    the newest file of `agents/state/logs/artel/` and in `artel slot main`. Tell the user what is happening and
-   how long it takes. The run is autonomous: the artel worker reads `goal.md` and `environment.md` (that is why
+   how long it takes. The run is autonomous: the elder reads `goal.md` and `environment.md` (that is why
    the quiz in section 2 must be complete), asks nothing, marks its own decisions in `rules.md` and lists the
    open questions in its first message to the user.
    If the user prefers to take part, the alternative is a live session: `incus exec artel-<name> -- sudo -iu
-   artel claude` (or codex / agy / opencode) and `/artel` inside; there the artel worker asks its questions one
+   artel claude` (or codex / agy / opencode) and `/elder` inside; there the elder asks its questions one
    at a time. Offer this only as an option; the default is the autonomous run.
 2. **Working state.** Check inside (`incus exec artel-<name> -- sudo -iu artel <command>`); all must hold:
    - `agents/rules.md` and `agents/planning/ROADMAP.md` exist and are filled in, not templates;
@@ -234,14 +234,14 @@ container and talk to anyone.
    - the Telegram bridge is active when enabled (`systemctl --user is-active artel-<name>-telegram`), its log
      `agents/state/logs/telegram-bridge.log` shows `poll-result`, and a message the user sends to the bot gets
      an answer: ask them to send one;
-   - `artel slot main` is free and the log of the artel worker ends without an error; `artel env` prints no `WARNING`.
-   If the run failed (a login, a quota, a missing tool), fix the cause and run it again (`artel run artel
+   - `artel slot main` is free and the log of the elder ends without an error; `artel env` prints no `WARNING`.
+   If the run failed (a login, a quota, a missing tool), fix the cause and run it again (`artel run elder
    --force` after three failures). Never hand over a container whose schedule is empty.
 3. **Hand-over.** In plain language: which agents exist, when they run, when the first report comes and through
-   which channel (from `agents/planning/STATE.md` and the artel worker's journal entry). Then show the cheat
+   which channel (from `agents/planning/STATE.md` and the elder's journal entry). Then show the cheat
    sheet verbatim: the output of `incus exec artel-<name> -- sudo -iu artel artel cheatsheet` (one screen, no
    blank lines; `artel-up.sh` prints the same at its end). Remind the user: only they change `goal.md`; after
-   editing it they tell the artel worker (`/artel "goal.md changed"` or a message in the channel).
+   editing it they tell the elder (`/elder "goal.md changed"` or a message in the channel).
 
 ## 8. Variant: installation from inside a container
 
@@ -273,22 +273,22 @@ commands when they ask. Everything else is the same, with these replacements.
    `bash "$ARTEL_REPO"/install/apply-auth.sh`; or by hand: `codex login --device-auth`, `agy` with
    `SSH_CONNECTION=1`, `opencode auth login`. Check: `apply-auth.sh --check`.
 5. **Sections 2, 6 and 7 are unchanged.** Files are written directly instead of `incus file push`; the first
-   run is `artel run artel` started detached; the cheat sheet is `artel cheatsheet --container <name>` (its
+   run is `artel run elder` started detached; the cheat sheet is `artel cheatsheet --container <name>` (its
    `incus` lines are for the host).
 
 ---
 
-# Part 2. The artel worker
+# Part 2. The elder
 
 A worker is an agent whose goal and memory outlive one session, harness or model: a directory
 `agents/workers/<name>/` with a core prompt and permissions written by its super, a self prompt, memory and
-skills (the charter describes it). The artel worker, formerly called the super agent, is the worker that manages
-the others; its super is the user and its goal is `goal.md`. It lives in `agents/workers/artel/` in the user project and is invoked
-as `/artel` from any harness in the container's home folder; on schedule, `artel run artel` invokes it. The charter
+skills (the charter describes it). The elder, formerly called the super agent, is the worker that manages
+the others; its super is the user and its goal is `goal.md`. It lives in `agents/workers/elder/` in the user project and is invoked
+as `/elder` from any harness in the container's home folder; on schedule, `artel run elder` invokes it. The charter
 for all agents is `charter.md` in the artel repository.
 
-**First run (phase 0).** Started by the installer right after installation (`artel run artel`), or by the user
-in a live session (`/artel`). Reads `goal.md` and the charter. Writes `agents/rules.md`: a translation of the goal into
+**First run (phase 0).** Started by the installer right after installation (`artel run elder`), or by the user
+in a live session (`/elder`). Reads `goal.md` and the charter. Writes `agents/rules.md`: a translation of the goal into
 verifiable rules, with each rule grounded in a quote from `goal.md` and its own decisions marked. Studies the
 environment (`artel env`, `artel quota`, `agents/environment.md`). Writes the plan `agents/planning/ROADMAP.md`
 with phases and next steps, and `STATE.md`. Assembles the team of workers: roles, each worker's core prompt,
@@ -306,9 +306,9 @@ Writes to the user only about what cannot be resolved internally, and reports in
 mode specified in `rules.md`. Within the scope of `goal.md`, it is free to try different approaches; for anything
 outside `goal.md`, it proposes the change to the user instead of doing it itself.
 
-**All of it is a default.** The user may change the layout, the pipelines, the schedule and the way the artel
-worker and the other workers work, during the installation or at any time later: by telling the artel worker, or
-by writing the decision into `goal.md`. Such a decision outranks the artel worker's core prompt and the prompt library, and
+**All of it is a default.** The user may change the layout, the pipelines, the schedule and the way the
+elder and the other workers work, during the installation or at any time later: by telling the elder, or
+by writing the decision into `goal.md`. Such a decision outranks the elder's core prompt and the prompt library, and
 artel updates do not revert it; an update can also be switched off or pinned (`artel.update` in
 `agents/config.yaml`).
 
@@ -317,9 +317,9 @@ worker together with the user: it keeps the user's own memory in the project (th
 their notes and decisions, what is known about them), talks to the user (it answers in the Telegram bridge by
 default), checks what the team hands to the user and passes to the team what needs no human. It has no schedule
 unless the user decides so: the user starts it, and a message of a worker to its inbox starts one short run. It
-holds the rights of the artel worker and, alone and only on the user's word, changes `goal.md` and the core
-prompts and permissions of itself and of the artel worker. At the hand-over tell the user: `/partner` is whom
-they talk to, `/artel` is the manager.
+holds the rights of the elder and, alone and only on the user's word, changes `goal.md` and the core
+prompts and permissions of itself and of the elder. At the hand-over tell the user: `/partner` is whom
+they talk to, `/elder` is the manager.
 
 **What it does not do.** It does not edit `goal.md` or its own core prompt and permissions: those are the user's. It does not raise quota thresholds
 above those set by the user. It does not bypass subscription limits. It does not disable the communication channel.

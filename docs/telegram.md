@@ -50,7 +50,7 @@ same bot steals messages. A second bridge of the same project exits with code 1 
 
 ## Responder
 The default profile is `bridge.responder` (`harness: claude`, `model: opus`, `effort: high`, and the role: the
-partner where the project has that worker, otherwise the artel worker). The
+partner where the project has that worker, otherwise the elder). The
 role is a worker of the project: the responder is told to read its identity (`bridge.roles.<role>.identity`,
 otherwise `agents/workers/<role>/SKILL.md`, otherwise `skills/<role>/SKILL.md` or `agents/agent-<role>.md` of
 the earlier layout) and to format the answer by the prompt

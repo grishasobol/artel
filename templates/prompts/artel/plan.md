@@ -1,6 +1,6 @@
 ---
 name: artel/plan
-description: How planning works in artel after the GSD pattern: the artel worker's main planning/ files (ROADMAP, STATE, SUMMARY, VERIFICATION), the workers' own plans in workers/<name>/, rights over the main plan, the format of phases and steps, evidence, deviations, and consolidating feedback.
+description: How planning works in artel after the GSD pattern: the elder's main planning/ files (ROADMAP, STATE, SUMMARY, VERIFICATION), the workers' own plans in workers/<name>/, rights over the main plan, the format of phases and steps, evidence, deviations, and consolidating feedback.
 ---
 
 # Planning: two levels, one owner
@@ -11,10 +11,10 @@ historical artifacts. artel differs in that files exist at two levels and each f
 
 | level | files | author | readers |
 |---|---|---|---|
-| project | `planning/ROADMAP.md`, `STATE.md`, `SUMMARY.md`, `VERIFICATION.md` | artel worker | everyone |
-| worker | `workers/<name>/PLAN.md`, `STATE.md`, `SUMMARY.md`, `VERIFICATION.md` | this worker | its super, the artel worker, reviewers |
+| project | `planning/ROADMAP.md`, `STATE.md`, `SUMMARY.md`, `VERIFICATION.md` | elder | everyone |
+| worker | `workers/<name>/PLAN.md`, `STATE.md`, `SUMMARY.md`, `VERIFICATION.md` | this worker | its super, the elder, reviewers |
 
-On each iteration, the artel worker collects results (SUMMARY), feedback (STATE), and checks (VERIFICATION) from the
+On each iteration, the elder collects results (SUMMARY), feedback (STATE), and checks (VERIFICATION) from the
 workers' directories and consolidates them into the main files. Agents therefore need no locks: they never write to the same
 file. The exception is the `edit-plan` grant in a worker's permissions (see below).
 
@@ -39,20 +39,20 @@ Completed tasks are not rewritten: new reality means new tasks.
 ## STATE.md (both levels)
 A short current memory, not history. At the project level: direction, position, team of workers, active decisions,
 blockers, quotas, things to check, and continuity. At the agent level: position and "next run should do", blockers,
-proposals to the artel worker, decisions in its area, and questions for the user. The agent's proposals section is
-its channel of influence on the main plan: the artel worker reads it each iteration and marks each line "accepted" or
+proposals to the elder, decisions in its area, and questions for the user. The agent's proposals section is
+its channel of influence on the main plan: the elder reads it each iteration and marks each line "accepted" or
 "rejected, because …".
 
 ## SUMMARY.md (both levels)
 At the agent level: append-only run entries (`artel summary add`) with status, work done with evidence, deviations
-from the plan and why, problems, and time spent. At the project level: a phase summary assembled by the artel worker:
+from the plan and why, problems, and time spent. At the project level: a phase summary assembled by the elder:
 work done, decisions and deviations, and readiness for the next phase.
 
 ## VERIFICATION.md (both levels)
 Verification works backward from the goal: take the success criteria for a phase (or task) and look for evidence for
 each one: the file exists and has content, the connection between parts really works, and the test passes. The
 executor's self-report is not evidence. Status: `passed` · `gaps_found` · `human_needed`; when there are gaps, list
-critical and non-critical ones and propose corrective steps. The reviewing agent writes to its file; the artel worker
+critical and non-critical ones and propose corrective steps. The reviewing agent writes to its file; the elder
 consolidates it into the main file and creates corrective steps in ROADMAP.
 
 ## Rights over the main plan
@@ -61,9 +61,9 @@ grant `edit-plan` in its frontmatter. This is the only source of truth; configur
 - `read` (the default for a new worker): the worker reads `planning/` and writes only in its directory; it proposes
   changes through its `STATE.md`.
 - `edit` (`edit-plan`): the worker may change statuses of its steps and add substeps in ROADMAP under
-  `artel lock roadmap -- <command>`. No one except the artel worker changes the structure (phases, IDs, criteria,
+  `artel lock roadmap -- <command>`. No one except the elder changes the structure (phases, IDs, criteria,
   and horizon).
-The artel worker grants `edit-plan` to workers whose steps are often completed between its iterations and whose SUMMARY
+The elder grants `edit-plan` to workers whose steps are often completed between its iterations and whose SUMMARY
 entries reliably include evidence.
 
 ## Deviations from the plan
@@ -78,6 +78,6 @@ Write the done criterion so that it can be checked mechanically wherever possibl
 ## Common mistakes
 - `[x]` "by feel": fix it with a done criterion and evidence.
 - Step "do everything else": split it into 30–60 minute tasks.
-- A proposal to change the roadmap written in SUMMARY rather than STATE: the artel worker will not find it.
+- A proposal to change the roadmap written in SUMMARY rather than STATE: the elder will not find it.
 - Editing the main file without the `edit-plan` grant or without `lock roadmap`: another person's lines get overwritten.
 - Rewriting a completed step retroactively: the history of decisions is lost.

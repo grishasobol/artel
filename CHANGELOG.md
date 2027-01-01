@@ -14,37 +14,37 @@ what suits its goal and its own tuning, and records the decision with `artel upd
   `inbox/`; and `skills/<skill>/SKILL.md`, work the worker repeats, named by `task:` in `config.yaml`. Every
   harness sees a worker as the skill `/<name>` and its skills as `/<name>-<skill>`, through links to the worker's
   files (`artel link`). Workers form a tree by `super:` that ends at the user; a worker grants no more than it
-  holds. The super agent is renamed the **artel worker** (`agents/workers/artel/`, `/artel`, `artel run artel`):
+  holds. The super agent is renamed the **elder** (`agents/workers/elder/`, `/elder`, `artel run elder`):
   its goal is `goal.md`, its super is the user, and its former skill text is split into a core prompt and the
   skills `setup`, `iteration` and `update`. New command `artel worker init | skill | list | show | check | send |
   inbox`; `artel team init` creates a worker. `artel run` builds the prompt from the worker's directory and the
   skill, announces unprocessed inbox messages, puts back `SKILL.md`, `core.md` and `permissions.md` when the
   worker's own run changed them (journal entry `core-restored`), and with `run_as:` starts the run as another
-  unix user. The Telegram bridge answers as the artel worker by default. Removed templates: `skills/super`,
-  `sphere/`, `agent-prompt.md`; the charter, `artel/worker`, `artel/team-design`, `artel/plan` and `artel/config`
+  unix user. The Telegram bridge answers as the elder by default. Removed templates: `skills/super`,
+  `sphere/`, `agent-prompt.md`; the charter, `artel/elder`, `artel/team-design`, `artel/plan` and `artel/config`
   are rewritten in these terms (`edit` permission on the plan is now the grant `edit-plan`).
   In a running project: the earlier layout keeps working unchanged (`agents/agent-<name>.md`, `team/<name>/`,
   `skills/super`, the `super` entry in `config.yaml`; `artel skills --apply` does not remove `skills/super` while
-  there is no `agents/workers/artel/`), so moving is the project's decision and can go one agent at a time.
+  there is no `agents/workers/elder/`), so moving is the project's decision and can go one agent at a time.
   To move an agent: `artel worker init <name> --adopt` moves its memory and puts the text of its identity into
   `core.md` unchanged; then split that text (rights into `permissions.md`, repeated tasks into skills with
-  `artel worker skill`), and fix paths in it. To move the manager: `artel worker init artel --adopt super`,
-  compare the adopted `core.md` with `artel/templates/workers/artel/`; if the project did not reshape its
-  iteration, run `artel worker init artel` once more to add the template skills and cut their text from `core.md`; rename the `super` entry in `config.yaml` to `artel` with
+  `artel worker skill`), and fix paths in it. To move the manager: `artel worker init elder --adopt super`,
+  compare the adopted `core.md` with `artel/templates/workers/elder/`; if the project did not reshape its
+  iteration, run `artel worker init elder` once more to add the template skills and cut their text from `core.md`; rename the `super` entry in `config.yaml` to `elder` with
   `task: iteration` and no `prompt`, `artel register --apply`, then remove `skills/super`. Finish with
-  `artel worker check`. The user should know that `/super` becomes `/artel`, and that the artel worker no longer
+  `artel worker check`. The user should know that `/super` becomes `/elder`, and that the elder no longer
   edits its own core prompt: that file is the user's.
 - The partner: a second worker laid out by `artel init` (`agents/workers/partner/`, `/partner`), a worker together
   with the user. It keeps the user's own memory in the project (`user/plan.md` with the user's tasks, `user/notes.md`,
   `user/profile.md`), talks to the user (the Telegram bridge answers as the partner where it exists), checks what
   the team hands to the user and passes to the team what needs no human; skills `requests` and `review`. It has no
   schedule: its entry in `config.yaml` has the new `schedule: none` (a unit without a timer) and the new
-  `wake_on_message: true`, so `artel worker send partner …` starts one short run. It holds the rights of the artel
-  worker plus three that `all` does not include and that it uses only on the user's word: `edit-goal` (`goal.md`),
-  `own-core` (its own core prompt and permissions) and `manager-core` (the artel worker's). `artel run` reports in
+  `wake_on_message: true`, so `artel worker send partner …` starts one short run. It holds the rights of the
+  elder plus three that `all` does not include and that it uses only on the user's word: `edit-goal` (`goal.md`),
+  `own-core` (its own core prompt and permissions) and `manager-core` (the elder's). `artel run` reports in
   the journal (`goal-changed`) a run of a worker without `edit-goal` during which `goal.md` changed, and keeps in
   `agents/history/` the text it replaced when it put a worker's guarded files back. Workers are told to send what
-  concerns the user's own tasks to the partner (`artel/channel`, `artel/worker`).
+  concerns the user's own tasks to the partner (`artel/channel`, `artel/elder`).
   In a running project: nothing appears by itself. To have a partner: `artel worker init partner`, copy the
   `partner` entry from `artel/templates/agents/config.yaml`, `artel register --apply`, `artel worker check`; tell
   the user that `/partner` is whom they talk to, and move what the manager kept about the user's own tasks into

@@ -6,7 +6,7 @@ sources: [artel/team-design, artel/plan, artel/config, artel/channel]
 artel: {{ARTEL_COMMIT}}
 compiled: {{DATE}}
 ---
-# CORE PROMPT · artel worker · project {{PROJECT}}
+# CORE PROMPT · elder · project {{PROJECT}}
 
 <!-- Written by the user (your super) and, on the user's word, by the partner. Everything here is a default the
      user may change. -->
@@ -72,7 +72,7 @@ it cannot change:
   check, so that a schedule line, you or the user only name it. A worker also writes skills for itself.
 Its `self.md`, plan and memory are the worker's own: read them, do not edit them, except the line “accepted /
 rejected, why” under its proposals. A worker asks you for a change of its core prompt or for a right with
-`artel worker send artel …`; the message lands in your `inbox/`. You may hand a worker over to another worker
+`artel worker send elder …`; the message lands in your `inbox/`. You may hand a worker over to another worker
 (`super:` in its `core.md`): the hierarchy is a tree that ends at the user.
 
 The `artel/templates/prompts/` library is your raw material: `artel prompts` prints the catalogue with

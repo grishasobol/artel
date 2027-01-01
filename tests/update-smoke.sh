@@ -64,7 +64,7 @@ ok "an origin without release tags: the clone stays on its default branch"
 
 # The project: a JSON config and one identity compiled from two library modules at v0.1.0.
 config '"release"'
-printf '%s\n' "---" "name: builder" "sources: [artel/worker, roles/developer]" "artel: $(git -C "$P/artel" rev-parse --short HEAD)" \
+printf '%s\n' "---" "name: builder" "sources: [artel/elder, roles/developer]" "artel: $(git -C "$P/artel" rev-parse --short HEAD)" \
   "compiled: 2026-01-02" "---" "You build." > "$AD/agent-builder.md"
 SKILL_BEFORE=$(cat "$P/skills/consilium/SKILL.md")
 
@@ -75,7 +75,7 @@ has "$OUT" "up to date" "check without a new release"
 ok "check: a project on the latest release is up to date although origin/main is ahead"
 
 # 4 · a new release is reported and changes nothing
-echo "Extra worker rule." >> "$O/templates/prompts/artel/worker.md"
+echo "Extra worker rule." >> "$O/templates/prompts/artel/elder.md"
 echo "Extra consilium rule." >> "$O/templates/skills/consilium/SKILL.md"
 release v0.2.0 "Worker protocol and the consilium skill gained a rule SECOND-MARK."
 OUT=$(A update)
@@ -90,9 +90,9 @@ OUT=$(A update --apply)
 has "$OUT" "v0.1.0" "report header"; has "$OUT" "-> v0.2.0" "report header"; has "$OUT" "review pending" "report header"
 has "$OUT" "SECOND-MARK" "release notes of the new release"
 hasnt "$OUT" "FIRST-MARK" "release notes of the release already installed"
-has "$OUT" "prompt library: artel/worker (+1 -0)" "changed module"
+has "$OUT" "prompt library: artel/elder (+1 -0)" "changed module"
 has "$OUT" "skill templates: templates/skills/consilium/SKILL.md (+1 -0)" "changed skill template"
-has "$OUT" "builder: compiled at" "identity whose source changed"; has "$OUT" "changed: artel/worker" "identity whose source changed"
+has "$OUT" "builder: compiled at" "identity whose source changed"; has "$OUT" "changed: artel/elder" "identity whose source changed"
 has "$OUT" "consilium/SKILL.md: untouched copy of an old template; will be updated" "skill copy that differs from the template"
 [ "$(cat "$P/skills/consilium/SKILL.md")" = "$SKILL_BEFORE" ] || fail "apply must not touch skills/"
 [ "$(state "d['review']")" = pending ] || fail "the review is pending after apply"

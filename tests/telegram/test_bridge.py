@@ -1114,16 +1114,16 @@ class ProjectSettingsTest(ProjectTest):
 
     def test_default_responder_is_the_manager_of_the_layout(self):
         self.assertEqual(tg.RESPONDER["role"], "super")   # setUp laid out skills/super: a project before workers
-        self.write_project_file("agents/workers/artel/SKILL.md")
+        self.write_project_file("agents/workers/elder/SKILL.md")
         self.configure()
-        self.assertEqual(tg.RESPONDER["role"], "artel")
-        self.assertEqual(tg.identity("artel"), ("worker artel of project demo", "agents/workers/artel/SKILL.md"))
+        self.assertEqual(tg.RESPONDER["role"], "elder")
+        self.assertEqual(tg.identity("elder"), ("worker elder of project demo", "agents/workers/elder/SKILL.md"))
         self.write_project_file("agents/workers/partner/SKILL.md")   # the user's own worker answers where it exists
         self.configure()
         self.assertEqual(tg.RESPONDER["role"], "partner")
         self.assertIn("read agents/workers/partner/SKILL.md and act as", tg.new_prompt())
-        self.configure(bridge={"responder": {"role": "artel"}})
-        self.assertEqual(tg.RESPONDER["role"], "artel")
+        self.configure(bridge={"responder": {"role": "elder"}})
+        self.assertEqual(tg.RESPONDER["role"], "elder")
 
     def test_channel_text_drops_title_and_project_lines(self):
         body = "Build is red\nproject demo · agent builder\n\nTwo tests fail.\nproject demo · agent builder"

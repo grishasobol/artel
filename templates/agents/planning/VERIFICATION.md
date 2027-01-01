@@ -1,6 +1,6 @@
 # Verification · {{PROJECT}}
 
-Owner: the artel worker; checking agents write reports in their `workers/<name>/VERIFICATION.md`, and the artel worker
+Owner: the elder; checking agents write reports in their `workers/<name>/VERIFICATION.md`, and the elder
 moves the phase result here. Verify backward from the goal: take the phase success criteria from `ROADMAP.md` and
 look for evidence for each, rather than reading implementer self-reports. Phase status: `passed` · `gaps_found` ·
 `human_needed`.
