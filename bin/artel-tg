@@ -111,10 +111,10 @@ DEFAULT_STRINGS = {
     "command_new": "New session: {model} ({provider})",
     "command_sessions": "List of sessions",
     "command_help": "How to choose the model and effort, how to continue sessions",
-    "limit_title": "⚠️ **Limit reached: {model} ({provider})**",
+    "limit_title": "🚧 **Limit reached: {model} ({provider})**",
     "limit_short": ("**In short:** there is no answer: {provider} refused the request because of the subscription limit. "
                     "Your message is kept in session #{number}."),
-    "limit_action": ("❓ **From you**\n1. **Choose how to continue.** A reply to this message after the limit resets "
+    "limit_action": ("❓ **From you**\n1. ⚠️ **Choose how to continue.** A reply to this message after the limit resets "
                      "continues the session on {model}. A new message that starts with {alternatives} opens a session "
                      "on another model."),
     "limit_heading": "📊 **Limits**",
@@ -219,7 +219,8 @@ def new_prompt(profile=None):
     return text + (
         "Your answer is sent to the user in Telegram as it is: format it by the prompt module artel/telegram "
         "(`artel prompts show artel/telegram`, read it before answering: a title, the summary, questions and tasks "
-        "for the user only in their own block, bold labels; plain Markdown without tables or HTML), and promise no "
+        "for the user only in their own block and each marked ⚠️, or ‼️ at the very start when urgent, no sentence saying "
+        "that nothing is needed from the user, bold labels; plain Markdown without tables or HTML), and promise no "
         "background work. Do not send this answer through artel notify or artel tg: the bridge delivers it. "
         "The user's message: "
     )

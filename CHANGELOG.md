@@ -6,6 +6,11 @@ sections between the release a project had and the one it moved to. Every line s
 what suits its goal and its own tuning, and records the decision with `artel update --done`.
 
 ## Unreleased
+- Messages to the user in Telegram (module `artel/telegram`, the bridge's limit message and the responder's prompt):
+  every item that holds a task or a question for the user starts with ⚠️; an urgent and very important one starts
+  with ‼️ and stands at the very start of the message; the two signs mean nothing else (a problem the team handles
+  is now 🚧), and a message no longer says that nothing is needed from the user. A project whose identities or
+  `bridge.strings` copy the old format (⚠️ as a block title, "Nothing is needed from you") may want to update them.
 
 - Workers. An agent with a lasting goal and memory is now a worker: a directory `agents/workers/<name>/` with
   `SKILL.md` (the identity entry), `core.md` (CORE PROMPT: goal and way of working) and `permissions.md`
