@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # worker-smoke.sh · behavioural check of workers in bin/artel: the layout `artel init` creates, `artel worker`
 # (init, skill, list, show, check, send, inbox), harness links, the run prompt, the guard of the files a worker's
-# super writes, adoption of an agent of the earlier layout, and that the earlier layout still runs.
+# super writes, adoption of an agent of the earlier layout, that the earlier layout still runs, and the partner
+# (laid out by init, on demand without a timer, started by a message, exclusive grants).
 # Spends no quota and needs only python3 and git: a stub command stands in for a harness. Where PyYAML is missing,
 # tests/lib-no-pyyaml/ supplies a stand-in (the test config is JSON, which is YAML).
 # Run from anywhere: bash tests/worker-smoke.sh ; prints one line per check, exits non-zero on the first failure.
@@ -32,6 +33,12 @@ grep -rn '{{[A-Z_]*}}' "$W" | grep -v 'WINDOW_END\|BUDGET_MIN\|HARD_' && fail "u
 [ "$(readlink "$P/.codex/skills/artel-iteration")" = "../../agents/workers/artel/skills/iteration" ] || fail "codex link of a worker skill"
 [ -f "$P/.claude/skills/artel/SKILL.md" ] && [ -f "$P/.gemini/config/skills/artel-setup/SKILL.md" ] || fail "links resolve"
 has "$(head -3 "$P/.claude/skills/artel-update/SKILL.md")" "name: artel-update" "skill name in the frontmatter"
+for f in SKILL.md core.md permissions.md self.md STATE.md user/plan.md user/notes.md user/profile.md \
+         skills/requests/SKILL.md skills/review/SKILL.md; do
+  [ -f "$AD/workers/partner/$f" ] || fail "init: agents/workers/partner/$f is missing"
+done
+grep -rn '{{[A-Z_]*}}' "$AD/workers/partner" && fail "unsubstituted placeholder in the partner"
+[ -f "$P/.claude/skills/partner/SKILL.md" ] && [ -f "$P/.codex/skills/partner-requests/SKILL.md" ] || fail "partner links resolve"
 ok "init: the artel worker with core prompt, permissions, self prompt, memory and three skills; /artel and /artel-<skill> linked into every harness"
 
 # The test config is JSON; a stub stands in for the harness.
@@ -39,6 +46,8 @@ cat > "$AD/config.yaml" <<JSON
 {"artel": {"project": "mock", "git": {"autocommit": false}},
  "agents": {
   "artel":   {"harness": "claude", "model": "opus", "task": "iteration", "schedule": {"at": "00:00"}},
+  "partner": {"harness": "claude", "model": "opus", "task": "requests", "schedule": "none", "wake_on_message": true,
+              "cmd": ["bash", "$T/partner.sh"], "window": "1m", "hard_limit": "2m"},
   "builder": {"harness": "codex", "model": "gpt-5.6-luna", "cmd": ["bash", "$T/stub.sh"], "window": "1m", "hard_limit": "2m",
               "tasks": {"implement": {"env": {"MODE": "honest"}}, "tamper": {"env": {"MODE": "tamper"}}}},
   "old":     {"harness": "codex", "model": "gpt-5.6-luna"}}}
@@ -86,6 +95,7 @@ sed -i.bak 's/^grants: \[external\]/grants: [launch]/' "$AD/workers/helper/permi
 OUT=$(python3 "$A" worker check); has "$OUT" "no problems" "check after the fix"
 OUT=$(python3 "$A" worker list)
 has "$OUT" "  - artel · claude opus · grants: all" "tree: the artel worker under the user"
+has "$OUT" "  - partner · claude opus · grants: all, own-core, edit-goal, manager-core" "tree: the partner under the user"
 has "$OUT" "    - builder · codex gpt-5.6-luna · grants: create-workers, launch" "tree: builder under artel"
 has "$OUT" "      - helper · not scheduled · grants: launch" "tree: helper under builder"
 ok "hierarchy: the creator becomes the super, grants are checked up the tree, worker list prints the tree"
@@ -134,5 +144,39 @@ has "$(cat "$AD/workers/old/SUMMARY.md")" "sorted" "adopted memory"
 [ ! -d "$AD/team/old" ] || fail "the emptied sphere is removed"
 has "$(python3 "$A" run old --dry-run)" "You are worker old" "run prompt after adoption"
 ok "earlier layout: agent-<name>.md and team/<name>/ still run; worker init --adopt moves them into a worker unchanged"
+
+# 9 · the partner: on demand, started by a message, and the rights `all` does not carry
+cat > "$T/partner.sh" <<'SH'
+#!/usr/bin/env bash
+set -eu
+ls "$ARTEL_AD/workers/partner/inbox/"*.md > "$ARTEL_AD/state/partner-woke" 2>/dev/null || echo none > "$ARTEL_AD/state/partner-woke"
+echo "Changed on the user's word." >> "$ARTEL_AD/workers/partner/core.md"
+echo "Goal changed on the user's word." >> "$ARTEL_AD/../goal.md"
+SH
+OUT=$(python3 "$A" register --no-systemd 2>&1 || python3 "$A" register 2>&1)
+has "$OUT" "partner: slot none · on demand, no timer · started by a message to the worker" "register reports the partner as on demand"
+hasnt "$(printf '%s' "$OUT" | grep '^- partner')" "OnCalendar" "the partner has no timer"
+has "$(python3 "$A" run partner --dry-run)" "agent partner · task requests" "the partner's run is its skill requests"
+OUT=$(ARTEL_AGENT=builder python3 "$A" worker send partner "The user should approve the release notes by Friday.")
+has "$OUT" "started" "a message starts the partner"
+for _ in $(seq 1 50); do [ -f "$AD/state/partner-woke" ] && break; sleep 0.2; done
+has "$(cat "$AD/state/partner-woke" 2>/dev/null)" "workers/partner/inbox/" "the started run sees the message"
+for _ in $(seq 1 50); do grep -q "Changed on the user's word." "$AD/workers/partner/core.md" && break; sleep 0.2; done
+sleep 1
+has "$(cat "$AD/workers/partner/core.md")" "Changed on the user's word." "own-core: the partner's edit of its core prompt stays"
+hasnt "$(cat "$AD/journal.md")" "goal-changed" "edit-goal: the partner's edit of goal.md is not reported"
+ARTEL_AGENT=builder python3 "$A" worker send partner --no-wake "second" >/dev/null
+cat > "$T/stub.sh" <<'SH'
+#!/usr/bin/env bash
+echo "The builder rewrote the goal." >> "$ARTEL_AD/../goal.md"
+SH
+python3 "$A" run builder --task implement >/dev/null 2>&1 || fail "run that touches goal.md"
+has "$(cat "$AD/journal.md")" "goal-changed" "a worker without edit-goal that changes goal.md is reported"
+sed -i.bak 's/^grants: \[all\]/grants: [all, edit-goal]/' "$AD/workers/artel/permissions.md" && rm "$AD/workers/artel/permissions.md.bak"
+python3 "$A" worker check >/dev/null || fail "the user may grant an exclusive right to the artel worker"
+sed -i.bak 's/^grants: \[create-workers, launch\]/grants: [create-workers, launch, own-core]/' "$AD/workers/builder/permissions.md" && rm "$AD/workers/builder/permissions.md.bak"
+OUT=$(python3 "$A" worker check 2>&1) && fail "an exclusive right is not covered by the super's all"
+has "$OUT" "builder: holds own-core, which its super artel does not hold" "exclusive grant above the super"
+ok "partner: laid out by init, on demand without a timer, started by a message; own-core, edit-goal and manager-core are not part of all"
 
 echo "all $n checks passed"

@@ -753,6 +753,29 @@ Steps:
       fixed by one lookup.
       Not checked: `run_as` on a host where `sudo -n -u` works (the code path only wraps the command), and a
       live run of a worker in a container.
+- [x] 15-07 · lead · The partner: templates `templates/workers/partner/` (identity, core prompt, permissions with
+      the grants `all, own-core, edit-goal, manager-core`, the user's memory `user/plan.md`, `user/notes.md`,
+      `user/profile.md`, skills `requests` and `review`), laid out by `artel init`; `schedule: none` (no timer)
+      and `wake_on_message` in `bin/artel`; rights that `all` does not include; a journal report when `goal.md`
+      changes during a run of a worker without `edit-goal`; the bridge answers as the partner; charter, README,
+      `docs/install.md`, `artel/channel`, `artel/worker`, `artel/config` and the artel worker's core prompt name it.
+      Evidence: `bash tests/worker-smoke.sh` → `all 9 checks passed`, three runs in a row; check 9: `artel register`
+      prints `partner: slot none · on demand, no timer · started by a message to the worker`, `artel worker send
+      partner …` starts a run that sees the message, the partner's edit of its own `core.md` stays and its edit of
+      `goal.md` is not reported, the same edit by a worker without the grant leaves `goal-changed` in the journal,
+      `own-core` on a worker whose super holds only `all` fails `artel worker check`.
+      `bash tests/telegram-smoke.sh` → `all 76 checks passed` (the default responder is `partner` where
+      `agents/workers/partner/SKILL.md` exists).
+      Found while writing it, in 15-04 as committed: the artel worker's own files were not guarded, because its
+      grant `all` counted as `own-core`; and the guard would silently discard an edit a super made while its
+      worker ran. Both fixed here: exclusive grants, and the replaced text kept in `agents/history/`.
+      Not ported from the source project: the wake-up service with its own unit (the run of the entry is used),
+      the helper that runs the reader of a draft answer as a script (the core prompt asks for a cheap reader and
+      leaves the means to the project), meeting records and other things tied to that project's goal.
+      Not checked: a live conversation with the partner, and whether a real model honours “only on the user's
+      word” for `goal.md` and the core prompts; nothing but the prompt enforces it in a live session.
+- [ ] 15-08 · lead · The partner in a live project for two weeks: is `user/plan.md` current after each
+      conversation, do workers send to its inbox, does the user get fewer and better messages.
 - [ ] 15-05 · lead · A live project moved from the earlier layout with `artel worker init --adopt`, and a week
       of runs of the artel worker on the split text (core prompt and three skills): does an iteration still do
       everything the single skill did.

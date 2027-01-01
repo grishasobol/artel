@@ -174,8 +174,10 @@ def configure(ad=None, config=None):
     PROJECT = str(section.get("project") or ROOT.name)
     SETTINGS = (((section.get("channel") or {}).get("telegram") or {}).get("bridge") or {})
     AGENTS = config.get("agents") or {}
-    # the manager answers by default: the artel worker, or `super` in a project laid out before workers
-    manager = "artel" if (AD / "workers/artel").is_dir() or not (ROOT / "skills/super/SKILL.md").exists() else "super"
+    # who answers by default: the partner (the user's own worker) where the project has one, otherwise the manager:
+    # the artel worker, or `super` in a project laid out before workers
+    manager = ("partner" if (AD / "workers/partner/SKILL.md").exists() else
+               "artel" if (AD / "workers/artel").is_dir() or not (ROOT / "skills/super/SKILL.md").exists() else "super")
     RESPONDER = {"harness": "claude", "model": "opus", "effort": "high", "role": manager}
     RESPONDER.update({key: str(value) for key, value in (SETTINGS.get("responder") or {}).items() if key in RESPONDER and value})
     MODEL_WORDS = dict(DEFAULT_MODEL_WORDS)
