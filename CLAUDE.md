@@ -21,26 +21,30 @@ what a developer needs and cannot derive from them.
 - `install/` · bash for the Incus host (`provision-base.sh`, `artel-up.sh`, `auth-transfer.sh`) and for the
   inside of the container (`install/inside/`, `apply-auth.sh`). Every script starts with a usage comment;
   `artel-up.sh` prints it with `sed -n 2,18p`, so keep that line range in sync when editing its header.
-- `templates/` · copied or symlinked into a user project by `artel init`, `artel team init` and
-  `artel skills --apply`. `templates/prompts/` is the prompt library the super agent reads in place.
+- `templates/` · copied or symlinked into a user project by `artel init`, `artel worker init` and
+  `artel skills --apply`. `templates/prompts/` is the prompt library the artel worker reads in place.
+- `templates/worker/` · the files of a new worker (`SKILL.md`, `core.md`, `permissions.md`, `self.md`, memory) and
+  of a new skill (`skill/SKILL.md`); `templates/workers/<name>/` · workers artel ships whole (`artel`, the manager,
+  with its skills). The manager's name is `MANAGER` in `bin/artel`; `super` is kept as its name in projects laid
+  out before workers, and `sphere_dir()` finds memory in either layout.
 - `.agents/skills/artel-create/` · the installer skill; `.claude`, `.codex` and `.opencode` hold symlinks to
   it. Edit the canonical copy only.
-- `docs/install.md` · part 1 is the installer's step-by-step script, part 2 describes the super agent.
+- `docs/install.md` · part 1 is the installer's step-by-step script, part 2 describes the artel worker.
   The `artel-create` skill reads it in full, so its section numbers are referenced from the skill and from
   `README.md`.
 
 ## Conventions that are easy to break
 - Everything artel lays out in a user project is a default, not a law: the user may change the layout, the
-  pipelines and the way the super agent and the other agents work, at installation or later. New features are
+  pipelines and the way the artel worker and the other agents work, at installation or later. New features are
   written accordingly: a setting or a user decision in `goal.md` / `rules.md` can turn them off or reshape them,
   and nothing overwrites what a project changed for itself (`artel update` moves only `artel/`; what a project
-  adopts from a release is its super agent's decision).
+  adopts from a release is its artel worker's decision).
 - Placeholders in templates are `{{UPPER_CASE}}` (`{{PROJECT}}`, `{{AGENT}}`, `{{DATE}}`, `{{PREPARE}}`, `{{ARTEL_UPDATE}}`,
-  `{{WINDOW_END}}`, `{{BUDGET_MIN}}`, `{{HARD_LIMIT_MIN}}`, the `{{TASK_*}}` family, and the identity
-  sections in `templates/agent-prompt.md`). `bin/artel` substitutes them by exact name; renaming one means
+  `{{WINDOW_END}}`, `{{BUDGET_MIN}}`, `{{HARD_LIMIT_MIN}}`, the `{{TASK_*}}` family, `{{SUPER}}`, `{{SKILL}}`, and the
+  sections of `templates/worker/core.md` and `permissions.md`). `bin/artel` substitutes them by exact name; renaming one means
   changing the substitution code, every template that uses it and `docs/install.md`.
 - Prompt modules are referenced by name across files: `artel/worker`, `artel/plan`, `harness/claude`,
-  `roles/leader` and so on, and `templates/agent-prompt.md` names their sections. Renaming a module, a
+  `roles/leader` and so on, and `templates/worker/core.md` names their sections. Renaming a module, a
   section heading or a file in `templates/prompts/` requires a grep for the old name over the whole
   repository.
 - Environment variables are prefixed `ARTEL_` (`ARTEL_HOME`, `ARTEL_AD`, `ARTEL_AGENT`, `ARTEL_USER`,
@@ -65,12 +69,13 @@ bash tests/telemetry-smoke.sh                   # run records: `artel run` with 
 bash tests/consilium-smoke.sh                   # consilium driver with mock participants
 bash tests/update-smoke.sh                      # artel update against a local origin with release tags
 bash tests/telegram-smoke.sh                    # the Telegram bridge against a fake Bot API and stub harnesses
+bash tests/worker-smoke.sh                      # workers: init, skills, links, hierarchy and grants, inbox, guard, adoption
 ```
 The smoke tests need only python3 and git and spend no quota; where PyYAML is missing, `tests/lib-no-pyyaml/` stands in
 for it (the test config is JSON).
 The behavioural check needs a Linux host because `artel` depends on `systemd --user`, Incus and the four
 harnesses. The mock used so far (todo.md step 01-13): clone, create an empty project directory, export
-`ARTEL_AD` to its `agents/`, then run `artel init`, `artel prompts`, `artel skills --apply`, `artel team init
+`ARTEL_AD` to its `agents/`, then run `artel init`, `artel prompts`, `artel skills --apply`, `artel worker init
 <name>`, `artel run <agent> --dry-run`, `artel schedule`, `artel register` without `--apply`, `artel cheatsheet`,
 and confirm that nothing generated contains Cyrillic. A reproducible `tests/smoke.sh` for this is open
 work (todo.md step 04-03); when it exists, run it instead and cite its output.
@@ -97,7 +102,7 @@ AST modulo string literals; a change in logic needs the mock run.
 ## Releases
 - A release is an annotated tag `vMAJOR.MINOR.PATCH` on `main`, published as a GitHub release. Running
   installations follow these tags (`artel update`), so a tag is never moved or deleted once pushed.
-- `CHANGELOG.md` is read by the super agents of running projects right after an update. A commit that changes
+- `CHANGELOG.md` is read by the artel workers of running projects right after an update. A commit that changes
   what a running project sees (the command, the charter, a prompt module, a skill template, a project template,
   the install scripts) adds a line to `## Unreleased`: what changed and what a project may want to do about it.
   Research reports, plan edits and tests need no line.
