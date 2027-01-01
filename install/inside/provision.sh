@@ -15,7 +15,7 @@ export DEBIAN_FRONTEND=noninteractive
 TZ="${TZ:-UTC}"
 ARTEL_USER="${ARTEL_USER:-artel}"
 [ "$ARTEL_USER" != root ] || { echo "ARTEL_USER must be a regular user, not root (see docs/install.md)"; exit 2; }
-HOME_DIR="$(getent passwd "$ARTEL_USER" | cut -d: -f6)"
+HOME_DIR="$(getent passwd "$ARTEL_USER" | cut -d: -f6 || true)"  # getent exits 2 while the user does not exist yet
 HOME_DIR="${HOME_DIR:-/home/$ARTEL_USER}"
 P="$(cd "$(dirname "$0")" && pwd)"
 

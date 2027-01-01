@@ -24,6 +24,10 @@ what suits its goal and its own tuning, and records the decision with `artel upd
   the module `artel/telegram` for identities of agents that write to the user. The user's language of the
   bridge's own notices is set in `bridge.strings`.
 
+- `install/provision-base.sh` builds the image again: `install/inside/provision.sh` exited silently with code 2 when
+  the project user did not exist yet, which is always the case in a fresh image build.
+  In a running project: nothing to do; only new image builds were affected.
+
 ## v0.1.0 · 2026-11-13
 
 - First tagged release: from here on `artel/` in a user project sits at a release (a tag `vMAJOR.MINOR.PATCH`) and
